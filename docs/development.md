@@ -37,6 +37,13 @@ dotnet publish src\DeskCorral\DeskCorral.csproj -p:PublishProfile=Standalone-win
 
 安装了 [Inno Setup 6](https://jrsoftware.org/isdl.php) 后，可以运行 `.\tools\build-installer.ps1` 生成安装包。
 
+### 发布新版本
+
+1. 修改 `src/DeskCorral/DeskCorral.csproj` 里的 `<Version>`，并新增 `docs/release-notes/v<版本号>.md`。
+2. 推送对应的标签，例如 `git tag v1.0.1`、`git push origin v1.0.1`。
+
+GitHub Actions 会运行测试、构建四个版本，并在全新的 Windows 上启动一次程序（`tools/smoke-test.ps1`），全部通过才会发布到 Releases。
+
 ## 代码结构
 
 | 目录 | 内容 |

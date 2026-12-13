@@ -2,7 +2,9 @@
 
 本文件记录 DeskCorral 的主要版本演进与工程变更。
 
-## [Unreleased]
+## [1.0.0] - 2026-12-13
+
+首个公开版本。
 
 ### 项目改名：OpenFences → DeskCorral
 - 仓库、程序名（`DeskCorral.exe`）、命名空间、安装包、PowerShell 模块与 MCP 服务名（`deskcorral`）统一改名。

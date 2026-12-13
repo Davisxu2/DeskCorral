@@ -17,15 +17,17 @@
 
 ## 下载
 
-正式安装包还在准备中，发布后会放在 [Releases](https://github.com/Davisxu2/DeskCorral/releases) 页面。
+到 [Releases](https://github.com/Davisxu2/DeskCorral/releases/latest) 页面下载：
 
-想现在就用，可以自己编译。安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 后，在项目目录运行：
+| 文件 | 适合 |
+| --- | --- |
+| **`win-x64.zip`** | **大多数电脑选这个**，不需要安装其他东西 |
+| `win-arm64.zip` | 骁龙等 ARM 处理器的电脑 |
+| 带 `lite` 的文件 | 体积很小，需要先装 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
-```powershell
-dotnet publish src\DeskCorral\DeskCorral.csproj -p:PublishProfile=Standalone-win-x64
-```
+把压缩包解压到一个固定的文件夹，再双击 `DeskCorral.exe`，不需要管理员权限。第一次运行时 Windows 可能会拦截，处理方法见[常见问题](#常见问题)。
 
-编译好的程序在 `src\DeskCorral\bin\Release\Publish-Standalone\DeskCorral.exe`，单个文件，双击就能运行，不需要管理员权限。ARM 电脑和小体积版本见[开发说明](docs/development.md)。
+想自己编译，请看[开发说明](docs/development.md)。
 
 ## 快速上手
 
@@ -103,7 +105,7 @@ AI 会先列出方案，DeskCorral 在桌面上弹出确认框，你点“应用
 <details>
 <summary><b>Windows 提示“已保护你的电脑”怎么办？</b></summary>
 
-程序目前没有购买数字签名，首次运行时 Windows 可能会拦截。确认文件来自本仓库或由你自己编译后，点“更多信息”→“仍要运行”。
+程序目前没有购买数字签名，首次运行时 Windows 可能会拦截。确认文件是从本仓库的 Releases 下载的，点“更多信息”→“仍要运行”。
 </details>
 
 <details>
