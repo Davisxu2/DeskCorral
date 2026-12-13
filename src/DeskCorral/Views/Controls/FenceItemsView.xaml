@@ -1,0 +1,639 @@
+<UserControl x:Class="DeskCorral.Views.Controls.FenceItemsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:DeskCorral.Views"
+             xmlns:controls="clr-namespace:DeskCorral.Views.Controls"
+             Background="Transparent"
+             UseLayoutRounding="True"
+             SnapsToDevicePixels="True">
+    <UserControl.Resources>
+        <Style x:Key="FenceTileBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource TileHoverBgBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource TileHoverBorderBrush}"/>
+                </Trigger>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource TileSelectedBgBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource TileSelectedBorderBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDropTarget}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource TileDropTargetBgBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource TileDropTargetBorderBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsPressed}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource TilePressedBgBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource TilePressedBorderBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsLaunching}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource TileLaunchingBgBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource TileLaunchingBorderBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                    <Setter Property="Opacity" Value="0.48"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 普通条目极简模板：仅实例化单个图标与名称胶囊，彻底省去未使用的 2x2 子组视觉树 -->
+        <DataTemplate x:Key="EntryTileTemplate">
+            <Border Width="{Binding TileWidth}"
+                    Margin="3"
+                    Padding="4,6"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    Cursor="Hand"
+                    RenderTransformOrigin="0.5,0.5"
+                    ToolTip="{Binding ToolTipText}"
+                    Style="{StaticResource FenceTileBorderStyle}"
+                    DataContextChanged="OnTileDataContextChanged"
+                    MouseEnter="OnTileMouseEnter"
+                    MouseLeftButtonDown="OnTileMouseLeftButtonDown"
+                    MouseLeftButtonUp="OnTileMouseLeftButtonUp"
+                    MouseLeave="OnTileMouseLeave"
+                    MouseMove="OnTileMouseMove"
+                    MouseRightButtonUp="OnTileMouseRightButtonUp">
+                <StackPanel HorizontalAlignment="Center">
+                    <Image Width="{Binding IconSize}"
+                           Height="{Binding IconSize}"
+                           Margin="0,0,0,5"
+                           Source="{Binding Icon}"
+                           Stretch="Uniform"
+                           RenderOptions.BitmapScalingMode="Linear"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"/>
+                    <Border Background="{DynamicResource TileLabelPillBrush}"
+                            CornerRadius="4"
+                            Padding="4,0.5"
+                            HorizontalAlignment="Center">
+                        <TextBlock Text="{Binding DisplayName}"
+                                   Foreground="{DynamicResource TileLabelTextBrush}"
+                                   FontSize="11.5"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxHeight="32"
+                                   LineHeight="15.5"/>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!-- 虚拟子组（组中组）模板：仅在真实子组项上实例化 2x2 迷你图标缩略卡片与数量徽标，零像素着色器 -->
+        <DataTemplate x:Key="SubGroupTileTemplate">
+            <Border Width="{Binding TileWidth}"
+                    Margin="3"
+                    Padding="4,6"
+                    CornerRadius="8"
+                    BorderThickness="1"
+                    Cursor="Hand"
+                    RenderTransformOrigin="0.5,0.5"
+                    ToolTip="{Binding ToolTipText}"
+                    Style="{StaticResource FenceTileBorderStyle}"
+                    DataContextChanged="OnTileDataContextChanged"
+                    MouseEnter="OnTileMouseEnter"
+                    MouseLeftButtonDown="OnTileMouseLeftButtonDown"
+                    MouseLeftButtonUp="OnTileMouseLeftButtonUp"
+                    MouseLeave="OnTileMouseLeave"
+                    MouseMove="OnTileMouseMove"
+                    MouseRightButtonUp="OnTileMouseRightButtonUp">
+                <StackPanel HorizontalAlignment="Center">
+                    <Grid Width="{Binding IconSize}"
+                          Height="{Binding IconSize}"
+                          HorizontalAlignment="Center"
+                          Margin="0,0,0,5">
+                        <Border CornerRadius="9"
+                                Padding="3"
+                                Background="{DynamicResource SubGroupCardBgBrush}"
+                                BorderBrush="{DynamicResource SubGroupCardBorderBrush}"
+                                BorderThickness="1">
+                            <Grid>
+                                <UniformGrid Rows="2" Columns="2">
+                                    <UniformGrid.Style>
+                                        <Style TargetType="UniformGrid">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasPreviewIcons}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </UniformGrid.Style>
+                                    <Image Source="{Binding PreviewIcon0}" Margin="1" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear"/>
+                                    <Image Source="{Binding PreviewIcon1}" Margin="1" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear"/>
+                                    <Image Source="{Binding PreviewIcon2}" Margin="1" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear"/>
+                                    <Image Source="{Binding PreviewIcon3}" Margin="1" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear"/>
+                                </UniformGrid>
+
+                                <Path Data="M 1.5,3.5 A 1.2,1.2 0 0 1 2.7,2.3 H 5.8 L 7.1,3.7 H 12.3 A 1.2,1.2 0 0 1 13.5,4.9 V 10.6 A 1.2,1.2 0 0 1 12.3,11.8 H 2.7 A 1.2,1.2 0 0 1 1.5,10.6 Z"
+                                      Width="17" Height="14"
+                                      Stretch="Uniform"
+                                      Stroke="{DynamicResource SubGroupEmptyIconBrush}"
+                                      StrokeThickness="1.35"
+                                      StrokeLineJoin="Round"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      IsHitTestVisible="False">
+                                    <Path.Style>
+                                        <Style TargetType="Path">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasPreviewIcons}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Path.Style>
+                                </Path>
+                            </Grid>
+                        </Border>
+
+                        <Border CornerRadius="6"
+                                Padding="4,0.5"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Bottom"
+                                Margin="0,0,-2,-2"
+                                Background="{DynamicResource SubGroupCountBadgeBgBrush}"
+                                BorderBrush="{DynamicResource SubGroupCountBadgeBorderBrush}"
+                                BorderThickness="0.8"
+                                IsHitTestVisible="False">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasChildCountBadge}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding ChildCountText}"
+                                       FontSize="9.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SubGroupCountBadgeFgBrush}"/>
+                        </Border>
+                    </Grid>
+                    <Border Background="{DynamicResource TileLabelPillBrush}"
+                            CornerRadius="4"
+                            Padding="4,0.5"
+                            HorizontalAlignment="Center">
+                        <TextBlock Text="{Binding DisplayName}"
+                                   Foreground="{DynamicResource TileLabelTextBrush}"
+                                   FontSize="11.5"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxHeight="32"
+                                   LineHeight="15.5"/>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <controls:FenceTileTemplateSelector x:Key="FenceTileTemplateSelector"
+                                            EntryTemplate="{StaticResource EntryTileTemplate}"
+                                            SubGroupTemplate="{StaticResource SubGroupTileTemplate}"/>
+
+        <!-- 嵌套分区边框：每层一段细边框 + 极淡底色逐层叠加（越内层越深），纯矢量、鼠标穿透 -->
+        <ItemsPanelTemplate x:Key="SectionFramePanelTemplate">
+            <Grid/>
+        </ItemsPanelTemplate>
+        <DataTemplate x:Key="SectionFrameSegmentTemplate">
+            <Border Margin="{Binding Margin}"
+                    BorderThickness="{Binding BorderThickness}"
+                    CornerRadius="{Binding CornerRadius}"
+                    Background="{DynamicResource SectionFrameBgBrush}"
+                    BorderBrush="{DynamicResource SectionFrameBorderBrush}"/>
+        </DataTemplate>
+
+        <DataTemplate x:Key="TilesRowTemplate">
+            <Grid Background="Transparent">
+                <ItemsControl ItemsSource="{Binding Frames}"
+                              ItemsPanel="{StaticResource SectionFramePanelTemplate}"
+                              ItemTemplate="{StaticResource SectionFrameSegmentTemplate}"
+                              Focusable="False"
+                              IsHitTestVisible="False"/>
+                <ItemsControl ItemsSource="{Binding Tiles}"
+                              Margin="{Binding ContentMargin}"
+                              Focusable="False"
+                              ItemTemplateSelector="{StaticResource FenceTileTemplateSelector}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="SectionHeaderRowTemplate">
+            <Grid Background="Transparent">
+                <ItemsControl ItemsSource="{Binding Frames}"
+                              ItemsPanel="{StaticResource SectionFramePanelTemplate}"
+                              ItemTemplate="{StaticResource SectionFrameSegmentTemplate}"
+                              Focusable="False"
+                              IsHitTestVisible="False"/>
+                <Border Margin="{Binding ContentMargin}"
+                        Height="27"
+                        Padding="4,0,6,0"
+                        CornerRadius="6"
+                        Cursor="Hand"
+                        ToolTip="{Binding HeaderToolTip}"
+                        ToolTipService.InitialShowDelay="900"
+                        MouseLeftButtonDown="OnSectionHeaderMouseLeftButtonDown"
+                        MouseLeftButtonUp="OnSectionHeaderMouseLeftButtonUp"
+                        MouseMove="OnSectionHeaderMouseMove"
+                        MouseRightButtonUp="OnSectionHeaderMouseRightButtonUp">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource SectionHeaderHoverBgBrush}"/>
+                                </Trigger>
+                                <DataTrigger Binding="{Binding IsDropTarget}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource TileDropTargetBgBrush}"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Path Grid.Column="0"
+                              Data="M 1,2.5 L 4.5,6 L 8,2.5"
+                              Width="9" Height="8"
+                              Stretch="None"
+                              Margin="2,0,6,0"
+                              VerticalAlignment="Center"
+                              Stroke="{DynamicResource SectionHeaderSubtleBrush}"
+                              StrokeThickness="1.5"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              RenderTransformOrigin="0.5,0.5">
+                            <Path.RenderTransform>
+                                <RotateTransform Angle="{Binding ChevronAngle}"/>
+                            </Path.RenderTransform>
+                        </Path>
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding Title}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SectionHeaderTextBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding CountText}"
+                                   FontSize="10.5"
+                                   Margin="8,0,0,0"
+                                   Foreground="{DynamicResource SectionHeaderSubtleBrush}"
+                                   VerticalAlignment="Center"/>
+                    </Grid>
+                </Border>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="SectionEmptyRowTemplate">
+            <Grid Height="34" Background="Transparent">
+                <ItemsControl ItemsSource="{Binding Frames}"
+                              ItemsPanel="{StaticResource SectionFramePanelTemplate}"
+                              ItemTemplate="{StaticResource SectionFrameSegmentTemplate}"
+                              Focusable="False"
+                              IsHitTestVisible="False"/>
+                <TextBlock Text="拖放图标到这里，或右键画框收纳"
+                           Margin="{Binding ContentMargin}"
+                           FontSize="11"
+                           Foreground="{DynamicResource SectionHeaderSubtleBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False"/>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="SectionFooterRowTemplate">
+            <Grid Height="8" Background="Transparent">
+                <ItemsControl ItemsSource="{Binding Frames}"
+                              ItemsPanel="{StaticResource SectionFramePanelTemplate}"
+                              ItemTemplate="{StaticResource SectionFrameSegmentTemplate}"
+                              Focusable="False"
+                              IsHitTestVisible="False"/>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CanvasSpacerRowTemplate">
+            <Border Height="{Binding SpacerHeight}"
+                    Background="{x:Null}"
+                    IsHitTestVisible="False"/>
+        </DataTemplate>
+    </UserControl.Resources>
+    <Grid Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 虚拟子组面包屑导航栏（仅在下钻进入子组时展开，根目录完全折叠零占位；同时支持拖放图标至此移回上一级） -->
+        <Border x:Name="BreadcrumbBarBorder"
+                Grid.Row="0"
+                Visibility="Collapsed"
+                AllowDrop="True"
+                Margin="8,6,8,2"
+                Padding="4,0,4,0"
+                Height="28"
+                CornerRadius="7"
+                Background="#28000000"
+                BorderBrush="#24FFFFFF"
+                BorderThickness="1"
+                DragOver="OnBreadcrumbBarDragOver"
+                DragLeave="OnBreadcrumbBarDragLeave"
+                Drop="OnBreadcrumbBarDrop">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="BackButton"
+                        Grid.Column="0"
+                        ToolTip="返回上一级 (Backspace)"
+                        Style="{StaticResource FenceHeaderButtonStyle}"
+                        Width="22" Height="22"
+                        Margin="0,0,4,0"
+                        Click="OnBackButtonClick">
+                    <Path Data="M 6.5,1.5 L 2,5.5 L 6.5,9.5"
+                          Width="7" Height="10" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.5"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round"/>
+                </Button>
+
+                <ScrollViewer x:Name="BreadcrumbScrollViewer"
+                              Grid.Column="1"
+                              VerticalAlignment="Center"
+                              HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollBarVisibility="Disabled"
+                              Focusable="False">
+                    <StackPanel x:Name="BreadcrumbItemsPanel"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"/>
+                </ScrollViewer>
+
+                <TextBlock x:Name="BreadcrumbCountText"
+                           Grid.Column="2"
+                           FontSize="10.5"
+                           Foreground="#90FFFFFF"
+                           VerticalAlignment="Center"
+                           Margin="6,0,4,0"
+                           IsHitTestVisible="False"/>
+
+                <Button x:Name="NewSubGroupButton"
+                        Grid.Column="3"
+                        ToolTip="在当前子组内新建子组"
+                        Style="{StaticResource FenceHeaderButtonStyle}"
+                        Width="22" Height="22"
+                        Click="OnNewSubGroupButtonClick">
+                    <Path Data="M 5,1.5 V 8.5 M 1.5,5 H 8.5"
+                          Width="8.5" Height="8.5" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.45"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- 按需展开的围栏内实时搜索栏（默认折叠零占位，Ctrl+F 或点击放大镜呼出） -->
+        <Border x:Name="SearchBarBorder"
+                Grid.Row="1"
+                Visibility="Collapsed"
+                Margin="8,6,8,2"
+                Padding="9,0,4,0"
+                Height="28"
+                CornerRadius="7"
+                Background="#30000000"
+                BorderBrush="#2EFFFFFF"
+                BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Path x:Name="SearchIconPath"
+                      Grid.Column="0"
+                      Data="M 5,1 A 4,4 0 1 1 4.99,1 Z M 8,8 L 11,11"
+                      Width="11" Height="11" Stretch="Uniform"
+                      Stroke="#99FFFFFF" StrokeThickness="1.35"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      VerticalAlignment="Center" Margin="0,0,7,0"
+                      IsHitTestVisible="False"/>
+                <Grid Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="SearchPlaceholderText"
+                               Text="搜索名称或后缀 (Esc 关闭)"
+                               FontSize="11.5"
+                               Foreground="#82FFFFFF"
+                               VerticalAlignment="Center"
+                               IsHitTestVisible="False"/>
+                    <TextBox x:Name="SearchInputBox"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Foreground="#F5F6F8"
+                             CaretBrush="#2F8CFF"
+                             FontSize="12"
+                             VerticalContentAlignment="Center"
+                             Padding="0"
+                             TextChanged="OnSearchTextChanged"
+                             PreviewKeyDown="OnSearchPreviewKeyDown"/>
+                </Grid>
+                <Button x:Name="SearchCloseButton"
+                        Grid.Column="2"
+                        ToolTip="关闭搜索 (Esc)"
+                        Style="{StaticResource FenceHeaderButtonStyle}"
+                        Width="20" Height="20"
+                        Click="OnSearchCloseClick">
+                    <Path Data="M 2,2 L 8,8 M 8,2 L 2,8"
+                          Width="7.5" Height="7.5" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.4"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                </Button>
+            </Grid>
+        </Border>
+
+        <Grid x:Name="ItemsViewportHost" Grid.Row="2" Background="Transparent"
+              PreviewMouseRightButtonDown="OnViewportPreviewRightButtonDown"
+              PreviewMouseMove="OnViewportPreviewMouseMove"
+              PreviewMouseRightButtonUp="OnViewportPreviewRightButtonUp"
+              PreviewMouseLeftButtonDown="OnViewportPreviewLeftButtonDown"
+              LostMouseCapture="OnViewportLostMouseCapture">
+        <!-- 行级虚拟化图标网格：超大文件夹仅实例化可见行并回收复用容器，缩放时列数未变零重排 -->
+        <ItemsControl x:Name="ItemsPanel"
+                      Padding="8,8,6,8"
+                      VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling"
+                      VirtualizingPanel.ScrollUnit="Pixel"
+                      ScrollViewer.CanContentScroll="True"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      SizeChanged="OnItemsViewportSizeChanged">
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer x:Name="PART_ScrollViewer"
+                                  Focusable="False"
+                                  views:SmoothScrollBehavior.IsEnabled="True"
+                                  CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                                  VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                  HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                  Padding="{TemplateBinding Padding}">
+                        <ItemsPresenter/>
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel Orientation="Vertical"/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplateSelector>
+                <controls:FenceRowTemplateSelector TilesTemplate="{StaticResource TilesRowTemplate}"
+                                                   HeaderTemplate="{StaticResource SectionHeaderRowTemplate}"
+                                                   EmptyTemplate="{StaticResource SectionEmptyRowTemplate}"
+                                                   FooterTemplate="{StaticResource SectionFooterRowTemplate}"
+                                                   SpacerTemplate="{StaticResource CanvasSpacerRowTemplate}"/>
+            </ItemsControl.ItemTemplateSelector>
+        </ItemsControl>
+
+        <!-- 自由画布子围栏浮层（位于根条目之上，宽度对齐滚动视口左侧以避开垂直滚动条；空白区域鼠标穿透） -->
+        <Grid x:Name="SubFencesLayer"
+              HorizontalAlignment="Left"
+              ClipToBounds="True"
+              Background="{x:Null}"
+              Visibility="Collapsed">
+            <ItemsControl x:Name="SubFencesCanvasControl"
+                          Focusable="False"
+                          Background="{x:Null}">
+                <ItemsControl.RenderTransform>
+                    <TranslateTransform x:Name="SubFencesScrollTransform" Y="0"/>
+                </ItemsControl.RenderTransform>
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <Canvas Background="{x:Null}"/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemContainerStyle>
+                    <Style TargetType="ContentPresenter">
+                        <Setter Property="Canvas.Left" Value="{Binding Left}"/>
+                        <Setter Property="Canvas.Top" Value="{Binding Top}"/>
+                        <Setter Property="Panel.ZIndex" Value="{Binding ZIndex}"/>
+                    </Style>
+                </ItemsControl.ItemContainerStyle>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <controls:CanvasSubFenceCard
+                            TileTemplateSelector="{StaticResource FenceTileTemplateSelector}"
+                            Activated="OnSubFenceCardActivated"
+                            LayoutCommitted="OnSubFenceCardLayoutCommitted"
+                            Renamed="OnSubFenceCardRenamed"
+                            CollapseToggled="OnSubFenceCardCollapseToggled"
+                            ContextMenuRequested="OnSubFenceCardContextMenuRequested"
+                            InteractionStateChanged="OnSubFenceCardInteractionChanged"
+                            ScrollWheelPassthroughRequested="OnSubFenceCardWheelPassthrough"/>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Grid>
+
+        <!-- 空状态提示（带轻量拖放托盘矢量图标，随 EmptyHintText 可见性自动联动） -->
+        <StackPanel HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Margin="16"
+                    IsHitTestVisible="False">
+            <Border x:Name="EmptyStateIconBadge"
+                    Width="32"
+                    Height="32"
+                    CornerRadius="16"
+                    Background="#14FFFFFF"
+                    BorderBrush="#20FFFFFF"
+                    BorderThickness="1"
+                    HorizontalAlignment="Center"
+                    Margin="0,0,0,8"
+                    Visibility="{Binding Visibility, ElementName=EmptyHintText}">
+                <Path x:Name="EmptyStateIconPath"
+                      Data="M 7,1.5 V 9 M 4.2,6.2 L 7,9.2 L 9.8,6.2 M 1.5,9.5 V 11.2 A 1.3,1.3 0 0 0 2.8,12.5 H 11.2 A 1.3,1.3 0 0 0 12.5,11.2 V 9.5"
+                      Width="13"
+                      Height="13"
+                      Stretch="Uniform"
+                      Stroke="#88D1D1D6"
+                      StrokeThickness="1.35"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock x:Name="EmptyHintText"
+                       Text="将文件、快捷方式或文件夹拖放到此处"
+                       Foreground="#88D1D1D6"
+                       FontSize="12"
+                       TextAlignment="Center"
+                       TextWrapping="Wrap"
+                       HorizontalAlignment="Center"
+                       Visibility="Collapsed"/>
+        </StackPanel>
+
+        <!-- 拖放高亮遮罩（与外框 8px + Margin 6px 同心对齐 CornerRadius=6） -->
+        <Border x:Name="DropOverlay"
+                Visibility="Collapsed"
+                Background="#422F8CFF"
+                BorderBrush="#8C68B8FF"
+                BorderThickness="1.5"
+                CornerRadius="6"
+                Margin="6"
+                IsHitTestVisible="False">
+            <Border Background="#CC16181F"
+                    BorderBrush="#52FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12,6"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <TextBlock x:Name="DropOverlayText"
+                           Text="松开以添加到此围栏"
+                           Foreground="#FFFFFF"
+                           FontSize="12.5"
+                           FontWeight="SemiBold"/>
+            </Border>
+        </Border>
+
+        <!-- 右键画框选框（框选区域新建子围栏；纯矢量单层，无像素着色器，鼠标穿透） -->
+        <Canvas x:Name="MarqueeCanvas" IsHitTestVisible="False" ClipToBounds="True">
+            <Border x:Name="MarqueeRect"
+                    Visibility="Collapsed"
+                    CornerRadius="6"
+                    BorderThickness="1"
+                    Background="#262F8CFF"
+                    BorderBrush="#B368B8FF">
+                <Border x:Name="MarqueeSizeBadge"
+                        Visibility="Collapsed"
+                        Background="#CC16171C"
+                        CornerRadius="5"
+                        Padding="6,2,6,3"
+                        Margin="0,0,6,6"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom">
+                    <TextBlock x:Name="MarqueeSizeText"
+                               FontSize="10.5"
+                               Foreground="#E8E8EC"/>
+                </Border>
+            </Border>
+        </Canvas>
+        </Grid>
+    </Grid>
+</UserControl>

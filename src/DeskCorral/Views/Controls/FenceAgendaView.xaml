@@ -1,0 +1,175 @@
+<UserControl x:Class="DeskCorral.Views.Controls.FenceAgendaView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:DeskCorral.Views.Controls"
+             Background="Transparent"
+             UseLayoutRounding="True"
+             SnapsToDevicePixels="True">
+    <UserControl.Resources>
+        <!-- 日期分组标题 -->
+        <DataTemplate DataType="{x:Type local:AgendaDayHeaderRow}">
+            <TextBlock Text="{Binding Label}"
+                       Margin="{Binding Margin}"
+                       FontFamily="{StaticResource AppFontFamily}"
+                       FontSize="11.5"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource SectionHeaderSubtleBrush}"
+                       TextTrimming="CharacterEllipsis"/>
+        </DataTemplate>
+
+        <!-- 单条日程：左侧日历色条 + 标题 + 时间/地点 -->
+        <DataTemplate DataType="{x:Type local:AgendaEventRow}">
+            <Border x:Name="RowBorder"
+                    Background="Transparent"
+                    CornerRadius="6"
+                    Padding="8,5,8,6"
+                    Margin="0,1"
+                    Cursor="Hand"
+                    Opacity="{Binding RowOpacity}"
+                    ToolTip="{Binding ToolTipText}"
+                    MouseLeftButtonUp="OnEventRowMouseLeftButtonUp"
+                    MouseRightButtonUp="OnEventRowMouseRightButtonUp">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Width="3"
+                            CornerRadius="1.5"
+                            Margin="0,1,9,1"
+                            Background="{Binding AccentBrush}"/>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}"
+                                   FontFamily="{StaticResource AppFontFamily}"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource MemoTextBrush}"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding DetailText}"
+                                   Margin="0,1,0,0"
+                                   FontFamily="{StaticResource AppFontFamily}"
+                                   FontSize="11.5"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource SectionHeaderSubtleBrush}"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <Border Grid.Column="2"
+                            Visibility="{Binding NowBadgeVisibility}"
+                            Background="{Binding NowBadgeBrush}"
+                            CornerRadius="4"
+                            Padding="5,1,5,2"
+                            Margin="6,0,0,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="进行中"
+                                   FontFamily="{StaticResource AppFontFamily}"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource MemoTextBrush}"/>
+                    </Border>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="RowBorder" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource MemoRowHoverBrush}"/>
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 透明态浅色壁纸阅读衬底（仅透明态生效，零着色器） -->
+        <Border x:Name="TransparentReadVeil"
+                Grid.RowSpan="2"
+                Background="#3A000000"
+                CornerRadius="0,0,7,7"
+                IsHitTestVisible="False"
+                Visibility="Collapsed"/>
+
+        <ScrollViewer x:Name="AgendaScrollViewer"
+                      Grid.Row="0"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Focusable="False"
+                      Padding="6,4,4,6">
+            <ItemsControl x:Name="AgendaItemsControl" Focusable="False"/>
+        </ScrollViewer>
+
+        <!-- 空状态 / 未连接 / 授权失效提示 -->
+        <StackPanel x:Name="EmptyStatePanel"
+                    Grid.Row="0"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center"
+                    Margin="18,0"
+                    Visibility="Collapsed">
+            <Path Data="M 1.5,3.5 H 14.5 V 14.5 H 1.5 Z M 1.5,6.5 H 14.5 M 5,1.5 V 4.5 M 11,1.5 V 4.5"
+                  Width="22" Height="22" Stretch="Uniform"
+                  Stroke="{DynamicResource SectionHeaderSubtleBrush}"
+                  StrokeThickness="1.3"
+                  StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  HorizontalAlignment="Center"
+                  Margin="0,0,0,10"/>
+            <TextBlock x:Name="EmptyTitleText"
+                       Text="接下来没有日程"
+                       FontFamily="{StaticResource AppFontFamily}"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource MemoTextBrush}"
+                       TextAlignment="Center"
+                       TextWrapping="Wrap"/>
+            <TextBlock x:Name="EmptyDetailText"
+                       Text=""
+                       Margin="0,4,0,0"
+                       FontFamily="{StaticResource AppFontFamily}"
+                       FontSize="11.5"
+                       Foreground="{DynamicResource SectionHeaderSubtleBrush}"
+                       TextAlignment="Center"
+                       TextWrapping="Wrap"/>
+            <Button x:Name="EmptyActionButton"
+                    Content="连接 Google 日历…"
+                    Style="{StaticResource FenceSubtleButtonStyle}"
+                    HorizontalAlignment="Center"
+                    Margin="0,12,0,0"
+                    Padding="12,5"
+                    Visibility="Collapsed"
+                    Click="OnEmptyActionClick"/>
+        </StackPanel>
+
+        <!-- 底部快速新建：自然语言输入 + 实时解析预览 -->
+        <Border x:Name="QuickAddFooter"
+                Grid.Row="1"
+                Background="#12000000"
+                BorderBrush="#1AFFFFFF"
+                BorderThickness="0,1,0,0"
+                CornerRadius="0,0,7,7"
+                Padding="10,7,10,8"
+                Visibility="Collapsed">
+            <StackPanel>
+                <TextBox x:Name="QuickAddInputBox"
+                         AllowDrop="False"
+                         Style="{StaticResource DarkTextBoxStyle}"
+                         Background="#26000000"
+                         BorderBrush="#28FFFFFF"
+                         Padding="8,5"
+                         FontSize="12.5"
+                         Tag="+ 新建日程，如“明天下午3点 开会”"
+                         TextChanged="OnQuickAddTextChanged"
+                         KeyDown="OnQuickAddKeyDown"
+                         GotKeyboardFocus="OnInputFocusChanged"
+                         LostKeyboardFocus="OnInputFocusChanged"/>
+                <TextBlock x:Name="QuickAddPreviewText"
+                           Margin="2,5,0,0"
+                           FontFamily="{StaticResource AppFontFamily}"
+                           FontSize="11.5"
+                           Typography.NumeralAlignment="Tabular"
+                           Foreground="{DynamicResource SectionHeaderSubtleBrush}"
+                           TextTrimming="CharacterEllipsis"
+                           Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

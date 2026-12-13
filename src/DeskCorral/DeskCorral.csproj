@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <StartupObject>DeskCorral.Program</StartupObject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>DeskCorral</AssemblyName>
+    <RootNamespace>DeskCorral</RootNamespace>
+    <Version>1.0.0</Version>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- 常驻桌面工具优先低内存工作站 GC，并及时把空闲虚拟内存归还系统 -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <!-- 仅保留简体中文卫星资源（英文为中性内嵌资源），剔除 12 个无关语种的 144 个卫星 DLL -->
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <!-- Self-Contained 正式发布时剥离绝不参与正常运行的诊断/转储原生组件（不影响 WPF/CLR 运行） -->
+  <Target Name="StripNonRuntimeDiagnostics"
+          AfterTargets="ComputeFilesToPublish"
+          Condition="'$(SelfContained)' == 'true' and '$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(Filename)%(Extension)' == 'createdump.exe'
+                                     or '%(Filename)%(Extension)' == 'mscordbi.dll'
+                                     or '%(Filename)%(Extension)' == 'mscordaccore.dll'
+                                     or $([System.String]::Copy('%(Filename)').StartsWith('mscordaccore_'))
+                                     or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.DiaSymReader.Native.'))
+                                     or '%(Filename)%(Extension)' == 'clrgcexp.dll'
+                                     or '%(Filename)%(Extension)' == 'clretwrc.dll'" />
+    </ItemGroup>
+  </Target>
+
+</Project>

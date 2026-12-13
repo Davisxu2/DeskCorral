@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DeskCorral/DeskCorral.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DeskCorral.Tests/DeskCorral.Tests.csproj" />
+  </Folder>
+</Solution>

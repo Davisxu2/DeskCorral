@@ -1,0 +1,1954 @@
+<Window x:Class="DeskCorral.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:views="clr-namespace:DeskCorral.Views"
+        mc:Ignorable="po"
+        Title="DeskCorral 设置"
+        Width="880"
+        Height="620"
+        MinWidth="760"
+        MinHeight="520"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen"
+        Background="Transparent"
+        Foreground="{StaticResource AppleTextPrimary}"
+        FontFamily="{StaticResource AppFontFamily}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0"
+                            ResizeBorderThickness="6"
+                            GlassFrameThickness="-1"
+                            CornerRadius="8"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Border x:Name="WindowRootBorder"
+            CornerRadius="8"
+            Background="{StaticResource GlassWindowShellBg}"
+            BorderBrush="{StaticResource GlassWindowRimBrush}"
+            BorderThickness="1"
+            ClipToBounds="True">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="222"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 顶面极薄镜面高光层（零着色器，模拟玻璃顶边漫射受光） -->
+            <Border Grid.ColumnSpan="2"
+                    Height="72"
+                    VerticalAlignment="Top"
+                    CornerRadius="7,7,0,0"
+                    Background="{StaticResource GlassTopSheenBrush}"
+                    IsHitTestVisible="False"/>
+
+            <!-- 左侧 macOS 磨砂活力侧边栏 -->
+            <Border Grid.Column="0"
+                    Background="{StaticResource AppleSidebarBg}"
+                    BorderBrush="{StaticResource GlassSidebarDividerBrush}"
+                    BorderThickness="0,0,1,0"
+                    Padding="12,14,12,14">
+                <DockPanel>
+                    <!-- 顶部应用标识（支持直接拖动窗口） -->
+                    <Grid DockPanel.Dock="Top"
+                          Background="Transparent"
+                          Margin="4,2,4,18"
+                          MouseLeftButtonDown="OnTitleBarMouseLeftButtonDown">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Width="30"
+                                    Height="30"
+                                    CornerRadius="8"
+                                    Background="{StaticResource AppleAccentBrush}"
+                                    BorderBrush="#4DFFFFFF"
+                                    BorderThickness="0,1,0,0"
+                                    Margin="0,0,10,0">
+                                <Grid Margin="6">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="2.5"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="2.5"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Row="0" Grid.Column="0" Background="#FFFFFFFF" CornerRadius="1.5"/>
+                                    <Border Grid.Row="0" Grid.Column="2" Background="#B8FFFFFF" CornerRadius="1.5"/>
+                                    <Border Grid.Row="2" Grid.Column="0" Background="#B8FFFFFF" CornerRadius="1.5"/>
+                                    <Border Grid.Row="2" Grid.Column="2" Background="#FFFFFFFF" CornerRadius="1.5"/>
+                                </Grid>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="DeskCorral" FontSize="{StaticResource FontTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}"/>
+                                <TextBlock Text="桌面围栏设置" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource AppleTextSecondary}" Margin="0,1,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 底部版本信息（运行时读取程序集版本，WCAG 达标对比度） -->
+                    <Border DockPanel.Dock="Bottom"
+                            BorderBrush="{StaticResource AppleDividerBrush}"
+                            BorderThickness="0,1,0,0"
+                            Padding="6,10,6,0"
+                            Margin="2,10,2,0">
+                        <DockPanel>
+                            <TextBlock x:Name="VersionText"
+                                       DockPanel.Dock="Left"
+                                       Text="DeskCorral"
+                                       FontSize="{StaticResource FontFootnote}"
+                                       Foreground="{StaticResource AppleTextTertiary}"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock DockPanel.Dock="Right"
+                                       HorizontalAlignment="Right"
+                                       Margin="8,0,0,0"
+                                       Text="Esc 关闭"
+                                       FontSize="{StaticResource FontCaption}"
+                                       Foreground="{StaticResource AppleTextTertiary}"
+                                       VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- 7 分区导航菜单（中性选中底 + 跟随文字色的单色 1.35px 矢量图标） -->
+                    <StackPanel>
+                        <RadioButton x:Name="NavAppearance"
+                                     GroupName="SettingsNav"
+                                     IsChecked="True"
+                                     Style="{StaticResource AppleSidebarNavStyle}"
+                                     Checked="OnNavSectionChanged">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="21" Height="21" Margin="0,0,9,0">
+                                    <Path Data="M 6,1.5 A 4.5,4.5 0 1 1 5.99,1.5 Z M 6,1.5 V 10.5 M 6,6 H 10.5"
+                                          Width="11" Height="11" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="外观与材质" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavDesktop"
+                                     GroupName="SettingsNav"
+                                     Style="{StaticResource AppleSidebarNavStyle}"
+                                     Checked="OnNavSectionChanged">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="21" Height="21" Margin="0,0,9,0">
+                                    <Path Data="M 1.5,1.5 H 5.5 V 5.5 H 1.5 Z M 7.5,1.5 H 11.5 V 5.5 H 7.5 Z M 1.5,7.5 H 5.5 V 11.5 H 1.5 Z M 7.5,7.5 H 11.5 V 11.5 H 7.5 Z"
+                                          Width="10.5" Height="10.5" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.3" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="桌面与交互" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavHotkeys"
+                                     GroupName="SettingsNav"
+                                     Style="{StaticResource AppleSidebarNavStyle}"
+                                     Checked="OnNavSectionChanged">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="21" Height="21" Margin="0,0,9,0">
+                                    <Path Data="M 6,1.2 L 10.5,3.2 V 6.5 C 10.5,9.2 8.4,10.8 6,11.8 C 3.6,10.8 1.5,9.2 1.5,6.5 V 3.2 Z"
+                                          Width="10.5" Height="11" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="热键与隐私" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavFences"
+                                     GroupName="SettingsNav"
+                                     Style="{StaticResource AppleSidebarNavStyle}"
+                                     Checked="OnNavSectionChanged">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="21" Height="21" Margin="0,0,9,0">
+                                    <Path Data="M 1.5,3.5 H 8.5 V 10.5 H 1.5 Z M 4.5,3.5 V 1.5 H 11.5 V 8.5 H 8.5"
+                                          Width="10.5" Height="10.5" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="围栏与多屏" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavRules"
+                                     GroupName="SettingsNav"
+                                     Style="{StaticResource AppleSidebarNavStyle}"
+                                     Checked="OnNavSectionChanged">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="21" Height="21" Margin="0,0,9,0">
+                                    <Path Data="M 6,1 L 7.4,4.6 L 11,6 L 7.4,7.4 L 6,11 L 4.6,7.4 L 1,6 L 4.6,4.6 Z"
+                                          Width="10.5" Height="10.5" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.3" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="自动归类" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavPet"
+                                     GroupName="SettingsNav"
+                                     Style="{StaticResource AppleSidebarNavStyle}"
+                                     Checked="OnNavSectionChanged">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="21" Height="21" Margin="0,0,9,0">
+                                    <Path Data="M 2,10.5 L 2,4.5 L 4.5,2 L 6.5,4.2 H 9.5 L 11.5,2 L 14,4.5 L 14,10.5 C 14,12.5 11.5,13.5 8,13.5 C 4.5,13.5 2,12.5 2,10.5 Z"
+                                          Width="11" Height="10.5" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="桌面萌宠" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavTranslate"
+                                     GroupName="SettingsNav"
+                                     Style="{StaticResource AppleSidebarNavStyle}"
+                                     Checked="OnNavSectionChanged">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="21" Height="21" Margin="0,0,9,0">
+                                    <Path Data="M 1.5,3 H 7.5 M 4.5,1.5 V 3 M 2.5,3 C 3.1,5.6 4.7,7.5 6.8,8.7 M 6.4,3 C 5.8,5.6 4.2,7.5 2.1,8.7 M 6.8,11.2 L 8.9,6 L 11,11.2 M 7.4,9.7 H 10.4"
+                                          Width="11.5" Height="11" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="随手译" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavCalendar"
+                                     GroupName="SettingsNav"
+                                     Style="{StaticResource AppleSidebarNavStyle}"
+                                     Checked="OnNavSectionChanged">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="21" Height="21" Margin="0,0,9,0">
+                                    <Path Data="M 1.5,3 H 11.5 V 11.5 H 1.5 Z M 1.5,5.6 H 11.5 M 4.2,1.4 V 3.8 M 8.8,1.4 V 3.8"
+                                          Width="11" Height="11" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Google 日历" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <Border Height="1" Background="{StaticResource AppleDividerBrush}" Margin="6,8,6,8"/>
+
+                        <RadioButton x:Name="NavSystem"
+                                     GroupName="SettingsNav"
+                                     Style="{StaticResource AppleSidebarNavStyle}"
+                                     Checked="OnNavSectionChanged">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="21" Height="21" Margin="0,0,9,0">
+                                    <Path Data="M 6,3.8 A 2.2,2.2 0 1 1 5.99,3.8 Z M 6,0.8 V 2.3 M 6,9.7 V 11.2 M 0.8,6 H 2.3 M 9.7,6 H 11.2 M 2.3,2.3 L 3.4,3.4 M 8.6,8.6 L 9.7,9.7 M 9.7,2.3 L 8.6,3.4 M 3.4,8.6 L 2.3,9.7"
+                                          Width="11" Height="11" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="通用与备份" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- 右侧内容区（顶部透明可拖拽标题条 + 当前分页视图） -->
+            <Grid Grid.Column="1" Background="Transparent">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="44"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- 顶部自定义无边框标题栏（可拖动窗口 + 极简最小化/关闭胶囊按钮） -->
+                <Border Grid.Row="0"
+                        Background="{StaticResource GlassTitleBarGradBrush}"
+                        BorderBrush="{StaticResource AppleDividerBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="28,0,12,0"
+                        MouseLeftButtonDown="OnTitleBarMouseLeftButtonDown">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock x:Name="ActiveSectionTitleText"
+                                   Grid.Column="0"
+                                   Opacity="0"
+                                   Text="外观与材质"
+                                   FontSize="{StaticResource FontHeadline}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource AppleTextPrimary}"
+                                   VerticalAlignment="Center"/>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button ToolTip="最小化" AutomationProperties.Name="最小化"
+                                    Style="{StaticResource GlassChromeButtonStyle}"
+                                    Margin="0,0,4,0"
+                                    Click="OnMinimizeWindowClick">
+                                <Path Data="M 1,5 H 10"
+                                      Width="10" Height="10" Stretch="Uniform"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Button>
+                            <Button ToolTip="关闭 (Esc)" AutomationProperties.Name="关闭设置"
+                                    Style="{StaticResource GlassChromeCloseButtonStyle}"
+                                    Click="OnCloseWindowClick">
+                                <Path Data="M 1.5,1.5 L 8.5,8.5 M 8.5,1.5 L 1.5,8.5"
+                                      Width="9.5" Height="9.5" Stretch="Uniform"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 分页内容容器 -->
+                <Grid Grid.Row="1">
+
+                    <!-- 页面 1：外观与材质（实时玻璃围栏预览卡 + 材质/主题/浓度） -->
+                    <ScrollViewer x:Name="PageAppearance" views:SmoothScrollBehavior.IsEnabled="True" VerticalScrollBarVisibility="Auto" Padding="28,20,28,24">
+                        <StackPanel>
+                            <TextBlock Text="外观与材质" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}" Margin="2,0,0,4"/>
+                            <TextBlock Text="定制桌面围栏的磨砂玻璃光学质感、色温主题与通透浓度" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" Margin="2,0,0,16" TextWrapping="Wrap"/>
+
+                            <!-- 实时磨砂玻璃效果预览卡片（模拟桌面壁纸上的围栏外观） -->
+                            <Border CornerRadius="12"
+                                    BorderBrush="{StaticResource GlassCardRimBrush}"
+                                    BorderThickness="1"
+                                    Height="146"
+                                    Margin="0,0,0,18"
+                                    ClipToBounds="True">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1" po:Freeze="True">
+                                        <GradientStop Color="#FF1E2936" Offset="0.0"/>
+                                        <GradientStop Color="#FF293845" Offset="0.48"/>
+                                        <GradientStop Color="#FF3C494E" Offset="0.82"/>
+                                        <GradientStop Color="#FF2B3138" Offset="1.0"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <Grid>
+                                    <!-- 模拟柔和的桌面环境光斑（克制暖青/冷银，禁止蓝紫霓虹） -->
+                                    <Ellipse Width="220" Height="220" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-40,-80,0,0" IsHitTestVisible="False">
+                                        <Ellipse.Fill>
+                                            <RadialGradientBrush po:Freeze="True">
+                                                <GradientStop Color="#38589EC4" Offset="0.0"/>
+                                                <GradientStop Color="#00589EC4" Offset="1.0"/>
+                                            </RadialGradientBrush>
+                                        </Ellipse.Fill>
+                                    </Ellipse>
+                                    <Ellipse Width="210" Height="210" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-30,-80" IsHitTestVisible="False">
+                                        <Ellipse.Fill>
+                                            <RadialGradientBrush po:Freeze="True">
+                                                <GradientStop Color="#34C4A47C" Offset="0.0"/>
+                                                <GradientStop Color="#00C4A47C" Offset="1.0"/>
+                                            </RadialGradientBrush>
+                                        </Ellipse.Fill>
+                                    </Ellipse>
+
+                                    <Grid Margin="20,16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="264"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- 实时围栏微缩模型 -->
+                                        <Border x:Name="PreviewFenceBorder"
+                                                Grid.Column="0"
+                                                CornerRadius="8"
+                                                Background="#88181A1F"
+                                                BorderBrush="#52FFFFFF"
+                                                BorderThickness="1"
+                                                ClipToBounds="True">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="28"/>
+                                                    <RowDefinition Height="*"/>
+                                                </Grid.RowDefinitions>
+                                                <Border x:Name="PreviewHeaderBorder"
+                                                        Grid.Row="0"
+                                                        Background="#28000000"
+                                                        BorderBrush="#1EFFFFFF"
+                                                        BorderThickness="0,0,0,1"
+                                                        Padding="10,0,8,0">
+                                                    <DockPanel VerticalAlignment="Center">
+                                                        <Path x:Name="PreviewBadgePath"
+                                                              DockPanel.Dock="Left"
+                                                              Data="M 1,1 H 5 V 5 H 1 Z M 7,1 H 11 V 5 H 7 Z M 1,7 H 5 V 11 H 1 Z M 7,7 H 11 V 11 H 7 Z"
+                                                              Width="10" Height="10" Stretch="Uniform"
+                                                              Stroke="#7CB3FF" StrokeThickness="1.3"
+                                                              Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Opacity="0.65">
+                                                            <Ellipse x:Name="PreviewDot1" Width="3" Height="3" Fill="#D4D6DC" Margin="0,0,2.5,0"/>
+                                                            <Ellipse x:Name="PreviewDot2" Width="3" Height="3" Fill="#D4D6DC" Margin="0,0,2.5,0"/>
+                                                            <Ellipse x:Name="PreviewDot3" Width="3" Height="3" Fill="#D4D6DC"/>
+                                                        </StackPanel>
+                                                        <TextBlock x:Name="PreviewTitleText"
+                                                                   Text="常用项目"
+                                                                   FontSize="{StaticResource FontFootnote}"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="#F5F6F8"
+                                                                   VerticalAlignment="Center"/>
+                                                    </DockPanel>
+                                                </Border>
+
+                                                <UniformGrid Grid.Row="1" Columns="3" Margin="10,8">
+                                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Border Width="28" Height="28" CornerRadius="7" Background="#482F8CFF" BorderBrush="#667CC4FF" BorderThickness="1" Margin="0,0,0,4"/>
+                                                        <TextBlock x:Name="PreviewItem1Text" Text="文档" FontSize="10" Foreground="#F5F6F8" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Border Width="28" Height="28" CornerRadius="7" Background="#4834D65C" BorderBrush="#666EE58B" BorderThickness="1" Margin="0,0,0,4"/>
+                                                        <TextBlock x:Name="PreviewItem2Text" Text="设计稿" FontSize="10" Foreground="#F5F6F8" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Border Width="28" Height="28" CornerRadius="7" Background="#48FF9F0A" BorderBrush="#66FFC061" BorderThickness="1" Margin="0,0,0,4"/>
+                                                        <TextBlock x:Name="PreviewItem3Text" Text="工具箱" FontSize="10" Foreground="#F5F6F8" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </UniformGrid>
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- 右侧实时参数读数 -->
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="20,0,0,0">
+                                            <TextBlock Text="实时材质预览" FontSize="{StaticResource FontFootnote}" FontWeight="SemiBold" Foreground="#C8D6E5" Margin="0,0,0,4"/>
+                                            <TextBlock x:Name="PreviewSummaryThemeText" Text="深空灰 · 轻磨砂 (50%)" FontSize="{StaticResource FontTitle}" FontWeight="SemiBold" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock x:Name="PreviewSummaryModeText" Text="当前材质：轻量磨砂（高斯模糊）" FontSize="{StaticResource FontFootnote}" Foreground="#C4CED8" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                <Border Background="#2AFFFFFF" BorderBrush="#3CFFFFFF" BorderThickness="1" CornerRadius="5" Padding="7,2.5" Margin="0,0,6,0">
+                                                    <TextBlock x:Name="PreviewContrastBadgeText" Text="深色表面 · 浅字自适应" FontSize="{StaticResource FontCaption}" Foreground="#F2F4F8"/>
+                                                </Border>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+
+                            <TextBlock Text="材质与配色" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="性能模式" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="PerformanceModeStatusText" Text="低配设备或远程桌面时自动改用纯色材质并关闭非必要动效" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="性能模式" x:Name="PerformanceModeCombo" Grid.Column="1" Width="234" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnPerformanceModeChanged">
+                                            <ComboBoxItem Content="自动（推荐）" Tag="Auto"/>
+                                            <ComboBoxItem Content="始终开启" Tag="On"/>
+                                            <ComboBoxItem Content="关闭" Tag="Off"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="背景材质与动态模糊" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="核显、高刷屏或开启动态壁纸时推荐「轻量磨砂」以获得更低占用与丝滑交互" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="背景材质与动态模糊" x:Name="BackdropModeCombo" Grid.Column="1" Width="234" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnBackdropModeChanged">
+                                            <ComboBoxItem Content="始终毛玻璃（亚克力）" Tag="AlwaysAcrylic"/>
+                                            <ComboBoxItem Content="轻量磨砂（高斯模糊 · 流畅推荐）" Tag="AlwaysGaussianBlur"/>
+                                            <ComboBoxItem Content="透明 → 悬停/选中高斯模糊" Tag="TransparentToBlurOnHover"/>
+                                            <ComboBoxItem Content="透明 → 仅选中高斯模糊" Tag="TransparentToBlurOnSelect"/>
+                                            <ComboBoxItem Content="纯色半透明（关闭模糊）" Tag="SolidTranslucent"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <!-- 围栏全局底色主题色盘（浅色磨砂 + 深色磨砂，点击即时应用到全部围栏） -->
+                                    <StackPanel Margin="16,12">
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,12,0">
+                                                <TextBlock Text="围栏底色主题" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                                <TextBlock Text="点击色块一键切换全部围栏底色并设为默认，也可右键单个围栏独立配色" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                            </StackPanel>
+                                            <Border Grid.Column="1" Background="#16FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" CornerRadius="6" Padding="8,3" VerticalAlignment="Center">
+                                                <TextBlock x:Name="SelectedThemeNameText"
+                                                           Text="自定义配色"
+                                                           FontSize="{StaticResource FontFootnote}"
+                                                           Foreground="{StaticResource AppleTextPrimary}"/>
+                                            </Border>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,9">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="62"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="浅色磨砂" FontSize="{StaticResource FontFootnote}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                            <WrapPanel x:Name="LightThemeSwatchesPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="62"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="深色磨砂" FontSize="{StaticResource FontFootnote}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                            <WrapPanel x:Name="DarkThemeSwatchesPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </StackPanel>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="背景不透明度" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="越低越通透（始终保留磨砂玻璃质感），100% 为完全遮住壁纸的实色；同步应用到全部围栏" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="背景不透明度" x:Name="GlobalOpacityCombo" Grid.Column="1" Width="154" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnGlobalOpacityChanged">
+                                            <ComboBoxItem Content="20% · 清透玻璃" Tag="0.20"/>
+                                            <ComboBoxItem Content="35% · 轻磨砂" Tag="0.35"/>
+                                            <ComboBoxItem Content="50% · 磨砂" Tag="0.50"/>
+                                            <ComboBoxItem Content="68% · 浓磨砂" Tag="0.68"/>
+                                            <ComboBoxItem Content="85% · 近实色" Tag="0.85"/>
+                                            <ComboBoxItem Content="100% · 实色" Tag="1.00"/>
+                                        </ComboBox>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 页面 2：桌面与交互 -->
+                    <ScrollViewer x:Name="PageDesktop" Visibility="Collapsed" views:SmoothScrollBehavior.IsEnabled="True" VerticalScrollBarVisibility="Auto" Padding="28,20,28,24">
+                        <StackPanel>
+                            <TextBlock Text="桌面与交互" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}" Margin="2,0,0,4"/>
+                            <TextBlock Text="配置桌面快速隐藏、图标启动方式与磁吸网格布局行为" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" Margin="2,0,0,18" TextWrapping="Wrap"/>
+
+                            <TextBlock Text="快速隐藏与桌面图标" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="双击桌面空白处隐藏围栏" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="再次双击任意空白桌面区域即可恢复显示" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="双击桌面空白处隐藏围栏" x:Name="QuickHideCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12" IsEnabled="{Binding IsChecked, ElementName=QuickHideCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="快速隐藏时同步隐藏系统桌面图标" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="双击桌面空白处后呈现纯净壁纸" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="快速隐藏时同步隐藏系统桌面图标" x:Name="QuickHideDesktopIconsCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="运行时隐藏系统原生桌面图标" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="桌面仅保留围栏内容，退出 DeskCorral 时自动恢复" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="运行时隐藏系统原生桌面图标" x:Name="HideNativeDesktopIconsCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="单击直接打开围栏图标" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="开启后单击图标即可直接启动（按住 Ctrl / Shift 点击可仅选中）" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="单击直接打开围栏图标" x:Name="SingleClickOpenCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="在桌面空白处右键拖动新建围栏" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="按住右键拖出矩形，松开后选择新建围栏、文件夹传送门或备忘录；右键单击仍弹出系统菜单" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="在桌面空白处右键拖动新建围栏" x:Name="RightDragCreateCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                     <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="显示图片与文档缩略图" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="仅对本机磁盘上的图片、视频与 PDF 生成缩略图；网络路径始终使用类型图标" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="显示图片与文档缩略图" x:Name="ShowThumbnailsCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="允许拖到屏幕左/右/上边缘自动贴边隐藏" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="全屏办公时鼠标靠边即可滑出围栏；全屏游戏或演示时自动静默隐退，也可点标题栏图钉临时固定" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="允许拖到屏幕边缘自动贴边隐藏" x:Name="EdgeDockingCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="网格吸附与排布" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="联动缩放相邻围栏" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="拉大某个围栏时，旁边相邻围栏自动跟着缩小让位" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="联动缩放相邻围栏" x:Name="CooperativeResizeCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="磁吸对齐网格与相邻围栏" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="拖动围栏时自动贴合等距边缘并显示对齐参考线" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="磁吸对齐网格与相邻围栏" x:Name="SnapGridCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11" IsEnabled="{Binding IsChecked, ElementName=SnapGridCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="网格步长" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}" VerticalAlignment="Center"/>
+                                        <ComboBox AutomationProperties.Name="网格步长" x:Name="GridSizeCombo" Grid.Column="1" Width="112" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnGridSizeChanged">
+                                            <ComboBoxItem Content="8 像素" Tag="8"/>
+                                            <ComboBoxItem Content="16 像素" Tag="16"/>
+                                            <ComboBoxItem Content="24 像素" Tag="24"/>
+                                            <ComboBoxItem Content="32 像素" Tag="32"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="锁定所有围栏" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="防止误拖或意外调整围栏尺寸" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="锁定所有围栏" x:Name="LockAllCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 页面 3：热键与隐私 -->
+                    <ScrollViewer x:Name="PageHotkeys" Visibility="Collapsed" views:SmoothScrollBehavior.IsEnabled="True" VerticalScrollBarVisibility="Auto" Padding="28,20,28,24">
+                        <StackPanel>
+                            <TextBlock Text="热键与隐私" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}" Margin="2,0,0,4"/>
+                            <TextBlock Text="全局快捷键呼出围栏、Spotlight 跨围栏搜索与投屏隐私保护" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" Margin="2,0,0,18" TextWrapping="Wrap"/>
+
+                            <TextBlock Text="全局快捷键" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="全局 Peek 瞬时呼出围栏" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="PeekHotkeyStatusText" Text="无需最小化当前窗口，按快捷键即可将全部围栏浮现至顶层" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                            <WrapPanel x:Name="PeekHotkeySuggestionsPanel" Margin="0,8,0,0" Visibility="Collapsed"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="全局 Peek 瞬时呼出围栏" x:Name="PeekHotkeyCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11" IsEnabled="{Binding IsChecked, ElementName=PeekHotkeyCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Peek 呼出热键" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}" VerticalAlignment="Center"/>
+                                        <ComboBox AutomationProperties.Name="Peek 呼出热键" x:Name="PeekHotkeyCombo" Grid.Column="1" Width="196" Margin="0,0,8,0" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnHotkeyComboChanged"/>
+                                        <Button Grid.Column="2" Content="体验" Style="{StaticResource SecondaryButtonStyle}" Padding="11,5" Click="OnTriggerPeekClick"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="跨围栏全局快搜（Spotlight 风格）" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="QuickSearchHotkeyStatusText" Text="一键检索所有围栏图标、文件夹传送门实时文件与备忘录待办" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                            <WrapPanel x:Name="QuickSearchHotkeySuggestionsPanel" Margin="0,8,0,0" Visibility="Collapsed"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="跨围栏全局快搜（Spotlight 风格）" x:Name="QuickSearchHotkeyCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11" IsEnabled="{Binding IsChecked, ElementName=QuickSearchHotkeyCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="全局快搜热键" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}" VerticalAlignment="Center"/>
+                                        <ComboBox AutomationProperties.Name="全局快搜热键" x:Name="QuickSearchHotkeyCombo" Grid.Column="1" Width="196" Margin="0,0,8,0" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnHotkeyComboChanged"/>
+                                        <Button Grid.Column="2" Content="搜索" Style="{StaticResource SecondaryButtonStyle}" Padding="11,5" Click="OnOpenQuickSearchClick"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="投屏与隐私保护" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="开启隐私遮罩模式" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="共享屏幕、会议演示或录屏时自动遮蔽图标、文件名与备忘录内容" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="开启隐私遮罩模式" x:Name="PrivacyModeCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12" IsEnabled="{Binding IsChecked, ElementName=PrivacyModeCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="鼠标悬停时临时查看" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="移入围栏上方即可短暂显示内容，移开鼠标自动重新遮蔽" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="鼠标悬停时临时查看" x:Name="PrivacyRevealOnHoverCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 页面 4：自动归类规则 -->
+                    <Grid x:Name="PageRules" Visibility="Collapsed" Margin="28,20,28,24">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" Margin="2,0,0,16">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="场景归类向导…"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Margin="0,0,8,0"
+                                        Click="OnOpenOnboardingWizardClick"/>
+                                <Button Content="立即整理桌面"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Click="OnRunRulesNowClick"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="自动归类" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}"/>
+                                <TextBlock x:Name="RuleStatusText"
+                                           Text="按后缀或关键词将桌面文件无损归类到自定义围栏"
+                                           FontSize="{StaticResource FontSubheadline}"
+                                           Foreground="{StaticResource AppleTextSecondary}"
+                                           Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- 实时监听开关 -->
+                        <Border Grid.Row="1" Style="{StaticResource AppleCardStyle}" Margin="0,0,0,14">
+                            <Grid Margin="16,11">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="自动归类桌面新增文件" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                    <TextBlock Text="检测到桌面新建或保存的文件时自动按下方规则匹配" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                </StackPanel>
+                                <CheckBox AutomationProperties.Name="自动归类桌面新增文件" x:Name="AutoWatchDesktopCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- 规则列表卡片 -->
+                        <Border Grid.Row="2" Style="{StaticResource AppleCardStyle}" Margin="0,0,0,14" Padding="0,4">
+                            <Grid>
+                                <ScrollViewer views:SmoothScrollBehavior.IsEnabled="True" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl x:Name="RulesItemsControl">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel>
+                                                    <Border Style="{StaticResource AppleDividerStyle}" Visibility="{Binding TopDividerVisibility}"/>
+                                                    <Grid Margin="16,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                            <DockPanel LastChildFill="True">
+                                                                <TextBlock DockPanel.Dock="Left" Text="{Binding Name}" FontSize="{StaticResource FontHeadline}" FontWeight="Medium" Foreground="{StaticResource AppleTextPrimary}" MaxWidth="200" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock DockPanel.Dock="Left" Text=" → " FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextTertiary}" VerticalAlignment="Center"/>
+                                                                <TextBlock Text="{Binding TargetFenceTitle}" FontSize="{StaticResource FontBody}" Foreground="#68B8FF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </DockPanel>
+                                                            <TextBlock Text="{Binding Summary}" FontSize="{StaticResource FontFootnote}" Foreground="{StaticResource AppleTextSecondary}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+
+                                                        <CheckBox AutomationProperties.Name="{Binding Name, StringFormat='启用规则：{0}'}" Grid.Column="1"
+                                                                  IsChecked="{Binding IsEnabled}"
+                                                                  Style="{StaticResource AppleToggleSwitchStyle}"
+                                                                  Margin="0,0,12,0"
+                                                                  Click="OnRuleEnabledToggled"/>
+
+                                                        <Button Grid.Column="2"
+                                                                Content="移除"
+                                                                AutomationProperties.Name="{Binding Name, StringFormat='移除规则：{0}'}"
+                                                                Style="{StaticResource DangerButtonStyle}"
+                                                                Padding="10,4"
+                                                                FontSize="{StaticResource FontSubheadline}"
+                                                                Tag="{Binding RuleId}"
+                                                                Click="OnDeleteRuleClick"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+
+                                <TextBlock x:Name="RulesEmptyHint"
+                                           Text="暂无自动归类规则，请在下方填写扩展名或关键词并添加"
+                                           FontSize="{StaticResource FontBody}"
+                                           Foreground="{StaticResource AppleTextTertiary}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Margin="20"
+                                           IsHitTestVisible="False"
+                                           Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- 添加新规则 -->
+                        <Border Grid.Row="3" Style="{StaticResource AppleCardStyle}" Margin="0" Padding="14,12">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.05*"/>
+                                    <ColumnDefinition Width="1.45*"/>
+                                    <ColumnDefinition Width="1.0*"/>
+                                    <ColumnDefinition Width="1.15*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="规则名称" Foreground="{StaticResource AppleTextSecondary}" FontSize="{StaticResource FontFootnote}" Margin="2,0,8,5"/>
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="扩展名（支持 folder / *）" Foreground="{StaticResource AppleTextSecondary}" FontSize="{StaticResource FontFootnote}" Margin="2,0,8,5"/>
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="关键词（可选）" Foreground="{StaticResource AppleTextSecondary}" FontSize="{StaticResource FontFootnote}" Margin="2,0,8,5"/>
+                                <TextBlock Grid.Row="0" Grid.Column="3" Text="目标围栏" Foreground="{StaticResource AppleTextSecondary}" FontSize="{StaticResource FontFootnote}" Margin="2,0,8,5"/>
+
+                                <TextBox x:Name="NewRuleNameBox" AutomationProperties.Name="规则名称" Grid.Row="1" Grid.Column="0" Tag="如：设计稿" Style="{StaticResource DarkTextBoxStyle}" Margin="0,0,8,0" KeyDown="OnNewRuleInputKeyDown"/>
+                                <TextBox x:Name="NewRuleExtBox" AutomationProperties.Name="扩展名" Grid.Row="1" Grid.Column="1" Tag=".psd, .fig, .png" Style="{StaticResource DarkTextBoxStyle}" Margin="0,0,8,0" KeyDown="OnNewRuleInputKeyDown"/>
+                                <TextBox x:Name="NewRuleKeywordBox" AutomationProperties.Name="关键词" Grid.Row="1" Grid.Column="2" Tag="留空不限" Style="{StaticResource DarkTextBoxStyle}" Margin="0,0,8,0" KeyDown="OnNewRuleInputKeyDown"/>
+                                <ComboBox AutomationProperties.Name="目标围栏" x:Name="NewRuleTargetCombo" Grid.Row="1" Grid.Column="3" Style="{StaticResource AppleComboBoxStyle}" DisplayMemberPath="Title" SelectedValuePath="Id" Margin="0,0,8,0"/>
+                                <Button Grid.Row="1" Grid.Column="4" Content="添加" Style="{StaticResource PrimaryButtonStyle}" Padding="14,6" Click="OnAddRuleClick"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- 页面 5：围栏与多屏 -->
+                    <!-- 单一滚动页：列表按内容自然撑高，避免最小窗口高度下的两层嵌套滚动 -->
+                    <ScrollViewer x:Name="PageFences" Visibility="Collapsed" views:SmoothScrollBehavior.IsEnabled="True" VerticalScrollBarVisibility="Auto" Padding="28,20,28,24">
+                    <StackPanel>
+                        <DockPanel Margin="2,0,0,16">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                                <Button Content="自动排布" ToolTip="将全部围栏按等距网格铺满桌面，配合联动缩放体验更佳" Style="{StaticResource SecondaryButtonStyle}" Padding="11,5.5" Margin="0,0,8,0" Click="OnAutoArrangeClick"/>
+                                <Button x:Name="NewFenceMenuButton" Style="{StaticResource PrimaryButtonStyle}" Padding="12,6" Click="OnNewFenceMenuClick">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="+ 新建" VerticalAlignment="Center"/>
+                                        <Path Data="M 0,1 L 3.5,4.5 L 7,1"
+                                              Width="7" Height="5"
+                                              Stroke="White" StrokeThickness="1.45"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              VerticalAlignment="Center" Margin="6,1,0,0"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="围栏与多屏" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}"/>
+                                <TextBlock Text="管理围栏、传送门、时钟、备忘录以及多屏布局快照" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <TextBlock Text="桌面围栏" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                        <Border Style="{StaticResource AppleCardStyle}" Padding="0,4">
+                            <Grid>
+                                    <ItemsControl x:Name="FencesItemsControl">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel>
+                                                    <Border Style="{StaticResource AppleDividerStyle}" Visibility="{Binding TopDividerVisibility}"/>
+                                                    <Grid Margin="16,11">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                                            <TextBlock Text="{Binding HeaderDisplay}" FontSize="{StaticResource FontHeadline}" FontWeight="Medium" Foreground="{StaticResource AppleTextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                            <TextBlock Text="{Binding DetailDisplay}" FontSize="{StaticResource FontFootnote}" Foreground="{StaticResource AppleTextSecondary}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Button Content="居中重置" AutomationProperties.Name="{Binding HeaderDisplay, StringFormat='居中重置：{0}'}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4.5" FontSize="{StaticResource FontSubheadline}" Margin="0,0,8,0" Tag="{Binding FenceId}" Click="OnResetFencePosClick"/>
+                                                            <Button Content="删除" AutomationProperties.Name="{Binding HeaderDisplay, StringFormat='删除围栏：{0}'}" Style="{StaticResource DangerButtonStyle}" Padding="10,4.5" FontSize="{StaticResource FontSubheadline}" Tag="{Binding FenceId}" Click="OnDeleteFenceClick"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                <TextBlock x:Name="FencesEmptyHint"
+                                           Text="当前桌面暂无围栏，点击右上角“+ 新建”添加"
+                                           FontSize="{StaticResource FontBody}"
+                                           Foreground="{StaticResource AppleTextTertiary}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Margin="20"
+                                           IsHitTestVisible="False"
+                                           Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- 多显示器自适应与命名布局快照（独立分组） -->
+                        <TextBlock Text="多屏与布局快照" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                        <Border Style="{StaticResource AppleCardStyle}" Margin="0">
+                            <StackPanel>
+                                <Grid Margin="16,11">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,14,0" VerticalAlignment="Center">
+                                        <TextBlock Text="多屏拓扑自动适应与越界保护" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                        <TextBlock Text="显示器增减或分辨率变化时自动保存并恢复各屏幕布局" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="拉回屏外围栏" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4.5" FontSize="{StaticResource FontSubheadline}" Margin="0,0,10,0" Click="OnRescueOffScreenClick"/>
+                                    <CheckBox AutomationProperties.Name="多屏拓扑自动适应与越界保护" x:Name="AutoAdaptDisplayCheck" Grid.Column="2" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                </Grid>
+
+                                <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                <Grid Margin="16,10,16,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="命名布局快照（一键切换不同办公场景）" FontSize="{StaticResource FontBody}" FontWeight="Medium" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="1" Content="保存当前布局…" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4.5" FontSize="{StaticResource FontSubheadline}" Click="OnSaveSnapshotClick"/>
+                                </Grid>
+
+                                    <StackPanel Margin="0,0,0,6">
+                                        <ItemsControl x:Name="SnapshotsItemsControl">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel>
+                                                        <Border Style="{StaticResource AppleDividerStyle}" Visibility="{Binding TopDividerVisibility}"/>
+                                                        <Grid Margin="16,8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                                                <TextBlock Text="{Binding Name}" FontSize="{StaticResource FontHeadline}" FontWeight="Medium" Foreground="{StaticResource AppleTextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock Text="{Binding Summary}" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource AppleTextSecondary}" Margin="0,1,0,0"/>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Button Content="应用" AutomationProperties.Name="{Binding Name, StringFormat='应用布局：{0}'}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="{StaticResource FontSubheadline}" Margin="0,0,6,0" Tag="{Binding SnapshotId}" Click="OnApplySnapshotClick"/>
+                                                                <Button Content="删除" AutomationProperties.Name="{Binding Name, StringFormat='删除布局：{0}'}" Style="{StaticResource DangerButtonStyle}" Padding="9,4" FontSize="{StaticResource FontSubheadline}" Tag="{Binding SnapshotId}" Click="OnDeleteSnapshotClick"/>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock x:Name="SnapshotsEmptyHint"
+                                                   Text="暂无已保存的命名快照，点击右侧“保存当前布局…”即可记录当前位置方案"
+                                                   FontSize="{StaticResource FontFootnote}"
+                                                   Foreground="{StaticResource AppleTextTertiary}"
+                                                   Margin="16,4,16,8"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="Collapsed"/>
+                                    </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 页面 6：桌面萌宠 -->
+                    <ScrollViewer x:Name="PagePet" Visibility="Collapsed" views:SmoothScrollBehavior.IsEnabled="True" VerticalScrollBarVisibility="Auto" Padding="28,20,28,24">
+                        <StackPanel>
+                            <TextBlock Text="桌面萌宠" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}" Margin="2,0,0,4"/>
+                            <TextBlock Text="纯矢量绘制猫猫狗狗桌面陪伴，按键与鼠标实时反馈，支持自定义分层皮肤" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" Margin="2,0,0,18" TextWrapping="Wrap"/>
+
+                            <TextBlock Text="外观与尺寸" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="启用桌面打字萌宠" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="经典 Bongo 风格，配备 75% 仿真机械键盘，实时定位你按下的每一个按键" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="启用桌面打字萌宠" x:Name="PetEnabledCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnPetSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11" IsEnabled="{Binding IsChecked, ElementName=PetEnabledCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="萌宠形象 / 毛色" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="支持 4 款经典猫咪、元气柴犬/奶油小狗和自定义 PNG 分层皮肤" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="萌宠形象 / 毛色" x:Name="PetCoatCombo" Grid.Column="1" Width="178" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnPetComboChanged">
+                                            <ComboBoxItem Content="经典奶白猫" Tag="White"/>
+                                            <ComboBoxItem Content="温暖橘猫" Tag="Orange"/>
+                                            <ComboBoxItem Content="丝绒黑猫" Tag="Black"/>
+                                            <ComboBoxItem Content="英短蓝猫" Tag="Blue"/>
+                                            <ComboBoxItem Content="元气柴犬" Tag="Shiba"/>
+                                            <ComboBoxItem Content="奶油小狗" Tag="CreamPuppy"/>
+                                            <ComboBoxItem Content="分层皮肤包（自定义 PNG）" Tag="CustomSkin"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11" IsEnabled="{Binding IsChecked, ElementName=PetEnabledCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                                            <TextBlock Text="本地分层皮肤包" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="PetSkinPackHintText"
+                                                       Text="需含 idle.png、left-arm.png、right-arm.png（可选 smirk / cool / surprise.png）"
+                                                       Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ComboBox AutomationProperties.Name="选择本地分层皮肤包" x:Name="PetSkinPackCombo" Width="116" Margin="0,0,6,0" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnPetComboChanged"/>
+                                            <Button Content="导入…" Style="{StaticResource SecondaryButtonStyle}" Padding="9,5" Margin="0,0,6,0" Click="OnImportPetSkinClick"/>
+                                            <Button Content="目录" Style="{StaticResource SecondaryButtonStyle}" Padding="9,5" Click="OnOpenPetSkinDirClick"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11" IsEnabled="{Binding IsChecked, ElementName=PetEnabledCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="窗口大小" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="也可将鼠标移到小猫上方，直接滚动滚轮无级缩放" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="窗口大小" x:Name="PetScaleCombo" Grid.Column="1" Width="154" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnPetComboChanged">
+                                            <ComboBoxItem Content="小巧 (80%)" Tag="0.8"/>
+                                            <ComboBoxItem Content="标准 (100%)" Tag="1.0"/>
+                                            <ComboBoxItem Content="较大 (125%)" Tag="1.25"/>
+                                            <ComboBoxItem Content="超大 (150%)" Tag="1.5"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11" IsEnabled="{Binding IsChecked, ElementName=PetEnabledCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="不透明度" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="适当降低不透明度可在写代码时减少视觉干扰" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="不透明度" x:Name="PetOpacityCombo" Grid.Column="1" Width="154" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnPetComboChanged">
+                                            <ComboBoxItem Content="100%（实色）" Tag="1.0"/>
+                                            <ComboBoxItem Content="90%" Tag="0.9"/>
+                                            <ComboBoxItem Content="80%" Tag="0.8"/>
+                                            <ComboBoxItem Content="65%（柔和）" Tag="0.65"/>
+                                        </ComboBox>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="窗口层级与作息" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border IsEnabled="{Binding IsChecked, ElementName=PetEnabledCheck}">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource AppleCardStyle}">
+                                        <Style.Triggers>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter Property="Opacity" Value="0.45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="显示键鼠联动迷你鼠标" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="在键盘左侧显示实时跟随光标与左右键点击的迷你鼠标；分层皮肤模式下左手自动握鼠、右手独立打字" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="显示键鼠联动迷你鼠标" x:Name="PetMouseCompanionCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnPetSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="显示打字连击徽章与演出" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="连续打字触发 ×10 / ×30 / ×60 棒棒糖 / ×100 双手星芒庆祝，高连击断连显示惊讶反馈" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="显示打字连击徽章与演出" x:Name="PetComboBadgeCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnPetSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="始终置顶悬浮" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="关闭后将贴附在桌面层，像围栏一样不遮挡普通应用窗口" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="始终置顶悬浮" x:Name="PetAlwaysOnTopCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnPetSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="鼠标穿透模式" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="开启后鼠标点击将直接穿透到下方窗口，可随时在此处或托盘图标关闭" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="鼠标穿透模式" x:Name="PetClickThroughCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnPetSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="无打字自动打盹" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="空闲超过设定时间后闭眼打盹冒 zZz，敲击任意键立即醒来" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="无打字自动打盹" x:Name="PetSleepCombo" Grid.Column="1" Width="154" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnPetComboChanged">
+                                            <ComboBoxItem Content="15 秒后打盹" Tag="15"/>
+                                            <ComboBoxItem Content="25 秒后打盹" Tag="25"/>
+                                            <ComboBoxItem Content="60 秒后打盹" Tag="60"/>
+                                            <ComboBoxItem Content="不自动打盹" Tag="0"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="重置停靠位置" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="将小猫移回主屏幕右下角默认位置" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="回到右下角" Style="{StaticResource SecondaryButtonStyle}" Click="OnResetPetPosClick"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="隐私与交互说明：使用 Windows Raw Input 被动监听按键信号以实时点亮键帽与驱动猫爪，绝不记录、缓存或保存任何输入内容。支持左键拖动、滚轮缩放、双击互动及右键快捷菜单。"
+                                       FontSize="{StaticResource FontFootnote}"
+                                       Foreground="{StaticResource AppleTextTertiary}"
+                                       TextWrapping="Wrap"
+                                       Margin="4,0,4,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 页面 6B：随手译 -->
+                    <ScrollViewer x:Name="PageTranslate" Visibility="Collapsed" views:SmoothScrollBehavior.IsEnabled="True" VerticalScrollBarVisibility="Auto" Padding="28,20,28,24">
+                        <StackPanel>
+                            <TextBlock Text="随手译" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}" Margin="2,0,0,4"/>
+                            <TextBlock Text="极简中英查词（英/美音标 + 词义）与长句互译，按需懒加载" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" Margin="2,0,0,18" TextWrapping="Wrap"/>
+
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <Grid Margin="16,13">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,16,0">
+                                        <TextBlock Text="启用随手译" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                        <TextBlock Text="默认关闭；未启用时不加载网络组件、不监听剪贴板，零内存占用" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="体验弹窗" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Padding="11,5" Click="OnPreviewTranslationPopupClick"/>
+                                    <CheckBox AutomationProperties.Name="启用随手译" x:Name="TranslateEnabledCheck" Grid.Column="2" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnTranslationSettingChanged"/>
+                                </Grid>
+                            </Border>
+
+                            <TextBlock Text="唤起方式" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border IsEnabled="{Binding IsChecked, ElementName=TranslateEnabledCheck}">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource AppleCardStyle}">
+                                        <Style.Triggers>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter Property="Opacity" Value="0.45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="连按两次 Ctrl + C 弹出译文卡" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="在任意软件中选中文字连按两次复制即在鼠标旁弹出译文卡，失焦即关" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="连按两次 Ctrl + C 弹出译文卡" x:Name="TranslateDoubleCopyCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnTranslationSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="融合跨围栏快搜" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="在快搜中输入 fy / tr / ? 前缀直译，或无本地匹配时自动追加翻译结果" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="融合跨围栏快搜" x:Name="TranslateQuickSearchCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnTranslationSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="启用独立翻译热键" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="TranslateHotkeyStatusText" Text="呼出随手译小窗（剪贴板有文字时直译，无文字时可输入原文）" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                            <WrapPanel x:Name="TranslateHotkeySuggestionsPanel" Margin="0,8,0,0" Visibility="Collapsed"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="启用独立翻译热键" x:Name="TranslateHotkeyCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnTranslationSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11" IsEnabled="{Binding IsChecked, ElementName=TranslateHotkeyCheck}">
+                                        <Grid.Style>
+                                            <Style TargetType="Grid">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Grid.Style>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="翻译热键组合" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}" VerticalAlignment="Center"/>
+                                        <ComboBox AutomationProperties.Name="翻译热键组合" x:Name="TranslateHotkeyCombo" Grid.Column="1" Width="196" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnTranslationHotkeyChanged"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="翻译引擎与自定义接口" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border IsEnabled="{Binding IsChecked, ElementName=TranslateEnabledCheck}">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource AppleCardStyle}">
+                                        <Style.Triggers>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter Property="Opacity" Value="0.45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel>
+                                    <Grid Margin="16,11">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="翻译通道" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="TranslateProviderDescText" Text="内置免费直连通道（有道简明词典 + 多级公共翻译），无需填写 Key" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="翻译通道" x:Name="TranslateProviderCombo" Grid.Column="1" Width="210" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnTranslationProviderChanged">
+                                            <ComboBoxItem Content="免配置免费通道（默认）" Tag="FreeBuiltIn"/>
+                                            <ComboBoxItem Content="OpenAI 兼容接口" Tag="OpenAiCompatible"/>
+                                            <ComboBoxItem Content="有道智云 API v3" Tag="YoudaoCloud"/>
+                                            <ComboBoxItem Content="腾讯云机器翻译" Tag="TencentTmt"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <!-- OpenAI 兼容配置子面板 -->
+                                    <StackPanel x:Name="TranslateOpenAiPanel" Visibility="Collapsed">
+                                        <Border Style="{StaticResource AppleDividerStyle}"/>
+                                        <StackPanel Margin="16,12">
+                                            <TextBlock Text="常用服务快捷填充" FontSize="{StaticResource FontFootnote}" Foreground="{StaticResource AppleTextSecondary}" Margin="0,0,0,6"/>
+                                            <WrapPanel Margin="0,0,0,10">
+                                                <Button Content="DeepSeek" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="11.5" Margin="0,0,6,0" Tag="deepseek" Click="OnOpenAiPresetClick"/>
+                                                <Button Content="硅基流动" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="11.5" Margin="0,0,6,0" Tag="siliconflow" Click="OnOpenAiPresetClick"/>
+                                                <Button Content="豆包 Ark" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="11.5" Margin="0,0,6,0" Tag="ark" Click="OnOpenAiPresetClick"/>
+                                                <Button Content="本地 Ollama" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="11.5" Tag="ollama" Click="OnOpenAiPresetClick"/>
+                                            </WrapPanel>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="96"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Base URL" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                                <TextBox x:Name="TranslateOpenAiEndpointBox" Grid.Column="1" Style="{StaticResource DarkTextBoxStyle}" Tag="https://api.deepseek.com/v1" LostFocus="OnTranslationFieldLostFocus"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="96"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="API Key" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                                <PasswordBox x:Name="TranslateOpenAiKeyBox" Grid.Column="1" Style="{StaticResource DarkPasswordBoxStyle}" LostFocus="OnTranslationFieldLostFocus"/>
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="96"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="模型名" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                                <TextBox x:Name="TranslateOpenAiModelBox" Grid.Column="1" Style="{StaticResource DarkTextBoxStyle}" Tag="deepseek-chat" LostFocus="OnTranslationFieldLostFocus"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <!-- 有道智云配置子面板 -->
+                                    <StackPanel x:Name="TranslateYoudaoPanel" Visibility="Collapsed">
+                                        <Border Style="{StaticResource AppleDividerStyle}"/>
+                                        <StackPanel Margin="16,12">
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="96"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="应用 ID" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                                <TextBox x:Name="TranslateYoudaoKeyBox" Grid.Column="1" Style="{StaticResource DarkTextBoxStyle}" Tag="有道智云 appKey" LostFocus="OnTranslationFieldLostFocus"/>
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="96"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="应用密钥" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                                <PasswordBox x:Name="TranslateYoudaoSecretBox" Grid.Column="1" Style="{StaticResource DarkPasswordBoxStyle}" LostFocus="OnTranslationFieldLostFocus"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <!-- 腾讯云 TMT 配置子面板 -->
+                                    <StackPanel x:Name="TranslateTencentPanel" Visibility="Collapsed">
+                                        <Border Style="{StaticResource AppleDividerStyle}"/>
+                                        <StackPanel Margin="16,12">
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="96"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="SecretId" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                                <TextBox x:Name="TranslateTencentIdBox" Grid.Column="1" Style="{StaticResource DarkTextBoxStyle}" Tag="腾讯云 SecretId" LostFocus="OnTranslationFieldLostFocus"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="96"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="SecretKey" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                                <PasswordBox x:Name="TranslateTencentKeyBox" Grid.Column="1" Style="{StaticResource DarkPasswordBoxStyle}" LostFocus="OnTranslationFieldLostFocus"/>
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="96"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="地域" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                                <TextBox x:Name="TranslateTencentRegionBox" Grid.Column="1" Style="{StaticResource DarkTextBoxStyle}" Tag="ap-guangzhou" LostFocus="OnTranslationFieldLostFocus"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="连通性测试" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="TranslateTestResultText" Text="点击右侧按钮使用样本词“architecture”测试当前通道" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <Button x:Name="TranslateTestButton" Grid.Column="1" Content="测试翻译" Style="{StaticResource SecondaryButtonStyle}" Click="OnTestTranslationClick"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 页面 6C：Google 日历 -->
+                    <ScrollViewer x:Name="PageCalendar" Visibility="Collapsed" views:SmoothScrollBehavior.IsEnabled="True" VerticalScrollBarVisibility="Auto" Padding="28,20,28,24">
+                        <StackPanel>
+                            <TextBlock Text="Google 日历" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}" Margin="2,0,0,4"/>
+                            <TextBlock Text="在桌面日程围栏里查看接下来的日程，并用一句话新建日程" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" Margin="2,0,0,18" TextWrapping="Wrap"/>
+
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,13">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="CalendarStatusTitleText" Text="尚未连接" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock x:Name="CalendarStatusDetailText" Text="填写下方 OAuth 客户端后即可连接" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <Button x:Name="CalendarDisconnectButton" Grid.Column="1" Content="断开" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Padding="12,5" Visibility="Collapsed" Click="OnCalendarDisconnectClick"/>
+                                        <Button x:Name="CalendarConnectButton" Grid.Column="2" Content="连接…" Style="{StaticResource PrimaryButtonStyle}" Padding="14,6" Click="OnCalendarConnectClick"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="日程围栏" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="CalendarFenceCountText" Text="桌面上还没有日程围栏" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="新建日程围栏" Style="{StaticResource SecondaryButtonStyle}" Padding="12,5" Click="OnCreateAgendaFenceClick"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="OAuth 客户端" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <StackPanel Margin="16,12">
+                                        <TextBlock TextWrapping="Wrap" FontSize="{StaticResource FontFootnote}" Foreground="{StaticResource AppleTextSecondary}" LineHeight="18">
+                                            DeskCorral 不内置共享的 Google 客户端，需要用你自己的（免费，约 3 分钟）：<LineBreak/>
+                                            1. 在 Google Cloud 控制台新建项目，并启用 Google Calendar API<LineBreak/>
+                                            2. 配置 OAuth 同意屏幕：用户类型选“外部”，在测试用户里加上你自己的 Google 账号<LineBreak/>
+                                            3. 凭据 → 创建凭据 → OAuth 客户端 ID → 应用类型选“桌面应用”，把客户端 ID 和密钥填到下面
+                                        </TextBlock>
+                                        <Button Content="打开 Google Cloud 控制台" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Padding="11,5" Margin="0,10,0,0" Click="OnOpenGoogleCloudConsoleClick"/>
+                                    </StackPanel>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <StackPanel Margin="16,12">
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="96"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="客户端 ID" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                            <TextBox x:Name="CalendarClientIdBox" Grid.Column="1" Style="{StaticResource DarkTextBoxStyle}" Tag="xxxxxxxx.apps.googleusercontent.com" LostFocus="OnCalendarClientFieldLostFocus"/>
+                                        </Grid>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="96"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="客户端密钥" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" VerticalAlignment="Center"/>
+                                            <PasswordBox x:Name="CalendarClientSecretBox" Grid.Column="1" Style="{StaticResource DarkPasswordBoxStyle}" LostFocus="OnCalendarClientFieldLostFocus"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="同步" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border x:Name="CalendarSyncCard" IsEnabled="False">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource AppleCardStyle}">
+                                        <Style.Triggers>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter Property="Opacity" Value="0.45"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel>
+                                    <Grid Margin="16,11">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="自动同步间隔" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="只有桌面上有日程围栏时才会联网" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="自动同步间隔" x:Name="CalendarRefreshCombo" Grid.Column="1" Width="150" Style="{StaticResource AppleComboBoxStyle}" SelectionChanged="OnCalendarRefreshChanged">
+                                            <ComboBoxItem Content="每 5 分钟" Tag="5"/>
+                                            <ComboBoxItem Content="每 15 分钟" Tag="15"/>
+                                            <ComboBoxItem Content="每 30 分钟" Tag="30"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                            <TextBlock Text="新日程写入" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="在日程围栏底部输入并回车时，写入这本日历" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="新日程写入的日历" x:Name="CalendarDefaultCombo" Grid.Column="1" Width="210" Style="{StaticResource AppleComboBoxStyle}" DisplayMemberPath="Label" SelectionChanged="OnCalendarDefaultChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="跟随 Google 日历的显示勾选" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="开启时显示你在 Google 日历网页左侧勾选的日历；关闭后可在下面自选" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="跟随 Google 日历的显示勾选" x:Name="CalendarFollowGoogleCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnCalendarFollowGoogleClick"/>
+                                    </Grid>
+
+                                    <StackPanel x:Name="CalendarListPanel" Margin="16,0,16,12"/>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="隐私：刷新令牌经 Windows DPAPI 加密保存在本机（不进 config.json，导出配置也不会带出）；日程只缓存在内存里，不写入磁盘。DeskCorral 只会新建日程，不会修改或删除你已有的日程。"
+                                       FontSize="{StaticResource FontFootnote}"
+                                       Foreground="{StaticResource AppleTextTertiary}"
+                                       TextWrapping="Wrap"
+                                       Margin="4,14,4,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 页面 7：通用与备份 -->
+                    <ScrollViewer x:Name="PageSystem" Visibility="Collapsed" views:SmoothScrollBehavior.IsEnabled="True" VerticalScrollBarVisibility="Auto" Padding="28,20,28,24">
+                        <StackPanel>
+                            <TextBlock Text="通用与备份" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}" Margin="2,0,0,4"/>
+                            <TextBlock Text="系统启动集成与 JSON 配置文件导出、导入和迁移" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" Margin="2,0,0,18" TextWrapping="Wrap"/>
+
+                            <TextBlock Text="系统集成" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="登录时自动打开 DeskCorral" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="仅写入当前用户启动项，无需管理员权限" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="登录时自动打开 DeskCorral" x:Name="AutoStartCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="桌面右键菜单“配置 DeskCorral”" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="Windows 11 默认显示在“显示更多选项”中" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="桌面右键菜单“配置 DeskCorral”" x:Name="DesktopContextMenuCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="当前内存占用" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="MemoryUsageText" Text="—" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="刷新" Style="{StaticResource SecondaryButtonStyle}" Click="OnRefreshMemoryUsageClick"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="AI 助手" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="允许 AI 助手整理围栏" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="Claude、Codex 等通过 MCP 新建围栏、收纳桌面条目和添加规则；只改围栏，不移动、改名或删除文件" Style="{StaticResource AppleRowDescriptionStyle}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="允许 AI 助手整理围栏" x:Name="AllowAiOrganizeCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="执行前由我确认" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="整理、撤销和修改偏好前先弹窗列出变更，45 秒未确认视为取消" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="AI 整理执行前由我确认" x:Name="AiOrganizeConfirmCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <StackPanel Margin="16,12">
+                                        <DockPanel Margin="0,0,0,8">
+                                            <Button x:Name="SaveAiPreferencesButton" DockPanel.Dock="Right" Content="保存" Style="{StaticResource SecondaryButtonStyle}" VerticalAlignment="Center" IsEnabled="False" Click="OnSaveAiPreferencesClick"/>
+                                            <StackPanel Margin="0,0,16,0">
+                                                <TextBlock Text="整理偏好" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                                <TextBlock x:Name="AiPreferencesHintText" Text="AI 整理前会先读这段说明；你对 AI 说“以后都这样分”时，它也会请你确认后更新这里" Style="{StaticResource AppleRowDescriptionStyle}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <TextBox x:Name="AiPreferencesBox"
+                                                 AutomationProperties.Name="整理偏好"
+                                                 Style="{StaticResource DarkTextBoxStyle}"
+                                                 Tag="例如：按项目分，不按文件类型；截图单独放一个围栏；“工作”围栏别动"
+                                                 AcceptsReturn="True"
+                                                 TextWrapping="Wrap"
+                                                 MinHeight="72"
+                                                 MaxHeight="160"
+                                                 VerticalContentAlignment="Top"
+                                                 VerticalScrollBarVisibility="Auto"
+                                                 MaxLength="2000"
+                                                 TextChanged="OnAiPreferencesTextChanged"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="配置文件、完整备份与便携模式" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="导出完整备份包 (.ofbackup)" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="打包围栏布局、自动规则、待办与备忘录贴图附件，换电脑一键迁移（也支持导出纯 JSON）" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="导出…" Style="{StaticResource SecondaryButtonStyle}" Click="OnExportConfigClick"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="从备份包恢复 (.ofbackup / .json)" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="导入后立即重建围栏布局并还原所有备忘录贴图附件" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="导入…" Style="{StaticResource SecondaryButtonStyle}" Click="OnImportConfigClick"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="每日自动备份到「文档\DeskCorral\Backups」（保留最近 7 份）" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="AutoBackupDirHintText" Text="每日首次保存变更时自动含贴图静默打包，便于误删恢复或配合网盘同步" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <CheckBox AutomationProperties.Name="每日自动备份到文档目录" x:Name="AutoBackupCheck" Grid.Column="1" Style="{StaticResource AppleToggleSwitchStyle}" Click="OnGeneralSettingChanged"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,11">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                                            <TextBlock Text="最近自动备份" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock Text="可随时挑选历史快照一键恢复" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <ComboBox AutomationProperties.Name="选择历史自动备份" x:Name="AutoBackupHistoryCombo" Grid.Column="1" Width="178" Margin="0,0,8,0" Style="{StaticResource AppleComboBoxStyle}"/>
+                                        <Button x:Name="RestoreAutoBackupButton" Grid.Column="2" Content="恢复" Margin="0,0,8,0" Style="{StaticResource SecondaryButtonStyle}" Click="OnRestoreAutoBackupClick"/>
+                                        <Button Grid.Column="3" Content="备份目录" Style="{StaticResource SecondaryButtonStyle}" Click="OnOpenAutoBackupDirClick"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock x:Name="ConfigModeHeaderText" Text="配置存储位置" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="ConfigPathText" FontSize="{StaticResource FontFootnote}" Foreground="{StaticResource AppleTextSecondary}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="在文件夹中显示" Style="{StaticResource SecondaryButtonStyle}" Click="OnOpenConfigDirClick"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="AI 与本机自动化接口 (CLI / PowerShell / MCP)" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel>
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="复制 MCP 服务配置 JSON" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="McpSnippetStatusText" Text="纯本机 stdio 模式，零额外服务器，适用于 Claude Desktop / Cursor / VS Code" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="复制 JSON" Style="{StaticResource SecondaryButtonStyle}" Click="OnCopyMcpConfigClick"/>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource AppleDividerStyle}"/>
+
+                                    <Grid Margin="16,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="复制 PowerShell 批量操作示例" FontSize="{StaticResource FontHeadline}" Foreground="{StaticResource AppleTextPrimary}"/>
+                                            <TextBlock x:Name="CliSnippetStatusText" Text="通过命令行向桌面待办写入/查询事项（主程序未启动时亦可离线同步）" Style="{StaticResource AppleRowDescriptionStyle}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="复制示例" Style="{StaticResource SecondaryButtonStyle}" Click="OnCopyPowerShellExampleClick"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
