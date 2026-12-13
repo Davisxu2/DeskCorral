@@ -62,6 +62,7 @@ jobs:
   smoke:
     needs: build
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: windows-latest, suffix: win-x64 }

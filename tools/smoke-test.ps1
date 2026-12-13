@@ -102,9 +102,9 @@ try {
     $newConfig = Join-Path $newDir 'config.json'
     Assert-That (Test-Path $newConfig) '旧配置已复制到新目录'
     Assert-That ((Get-FileHash $oldConfig).Hash -eq $oldHash) '旧配置没有被改动'
-    $run = Get-ItemProperty $runKey
-    Assert-That ($run.PSObject.Properties.Name -notcontains 'OpenFences') '旧版自启项已移除'
-    Assert-That ($run.DeskCorral -eq "`"$exe`"") '自启项指向新程序'
+    $run = Get-Item $runKey
+    Assert-That ($run.GetValueNames() -notcontains 'OpenFences') '旧版自启项已移除'
+    Assert-That ($run.GetValue('DeskCorral') -eq "`"$exe`"") '自启项指向新程序'
 
     $memo = Invoke-Cli @('fence', 'list', '--json')
     Write-Host $memo
@@ -114,7 +114,7 @@ try {
 
     Invoke-Cli @('--uninstall-cleanup') | Out-Null
     Assert-That ($app.WaitForExit(20000)) '清理命令能让主程序正常退出'
-    Assert-That ((Get-ItemProperty $runKey).PSObject.Properties.Name -notcontains 'DeskCorral') '自启项已清理'
+    Assert-That ((Get-Item $runKey).GetValueNames() -notcontains 'DeskCorral') '自启项已清理'
     # 重新序列化一遍，消除 \uXXXX 转义的影响
     $saved = Get-Content $newConfig -Raw | ConvertFrom-Json | ConvertTo-Json -Depth 30
     Assert-That ($saved.Contains('迁移后要保留的内容') -and $saved.Contains('smoke-todo')) '退出后内容已保存'
