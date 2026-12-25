@@ -59,6 +59,10 @@ GitHub Actions 会运行测试、构建四个版本，并在全新的 Windows �
 - 默认围栏与规则：`Services/StorageService.cs` 的 `CreateDefaultSettings()`
 - 配色与透明度预设：`Services/FencePalette.cs`
 - 吸附与联动缩放：`Services/SnapGeometryHelper.cs`、`Services/FenceLayoutEngine.cs`
+- 传送门显示：`FolderPortalService.ScanDirectory` 只保留排序前 400 项；规则、向导和非空快搜用 `EnumerateEntries` 遍历完整目录，不能复用显示上限。
+- 图标：`FenceWindow.Items.cs` 按 `FenceItemsView` 报告的可见范围和相邻行加载。主围栏和画布子围栏都按行回收控件。
+- 保存：仅内容变化调用 `FenceManager.SaveContent()`；创建、移动、缩放或折叠围栏时调用 `SaveLayout()`，并保留显示拓扑切换保护。`StorageService` 在后台写盘失败后分别等待 300、600、1200 ms 重试。
+- 窗口分工：`FenceWindow.*.cs` 按备忘录、时钟、图标、导航和拖放等职责拆分；显示布局见 `FenceManager.Display.cs` / `FenceManager.Arrangement.cs`，桌宠动画与交互见 `DesktopPetWindow.Animation.cs` / `DesktopPetWindow.Interaction.cs`。
 
 ## 提交代码前请注意
 

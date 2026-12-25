@@ -56,51 +56,85 @@ public static class FolderPortalService
         string? directoryPath,
         FenceSortMode sortMode,
         bool descending,
-        bool showHiddenFiles = false)
-    {
-        var result = new List<FenceItem>();
-        if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath))
-            return result;
+        bool showHiddenFiles = false) =>
+        ScanDirectory(directoryPath, sortMode, descending, showHiddenFiles, CancellationToken.None);
 
+    internal static IEnumerable<FileSystemInfo> EnumerateEntries(
+        string? directoryPath, bool showHiddenFiles, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(directoryPath)) yield break;
+
+        IEnumerator<FileSystemInfo> iterator;
+        try
+        {
+            iterator = new DirectoryInfo(directoryPath).EnumerateFileSystemInfos().GetEnumerator();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            System.Diagnostics.Trace.TraceWarning("目录无法打开：{0}", ex.Message);
+            yield break;
+        }
+
+        using (iterator)
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    if (!iterator.MoveNext()) break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Trace.TraceWarning("目录枚举中断：{0}", ex.Message);
+                    break;
+                }
+                var info = iterator.Current;
+                try
+                {
+                    if (ShouldIgnore(info, showHiddenFiles)) continue;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Trace.TraceWarning("无法读取目录项属性：{0}", ex.Message);
+                    continue;
+                }
+                yield return info;
+            }
+        }
+    }
+
+    public static List<FenceItem> ScanDirectory(
+        string? directoryPath, FenceSortMode sortMode, bool descending, bool showHiddenFiles, CancellationToken token)
+    {
         var effectiveMode = sortMode == FenceSortMode.Manual ? FenceSortMode.Name : sortMode;
         bool needModified = effectiveMode == FenceSortMode.ModifiedDate;
         bool needExtension = effectiveMode == FenceSortMode.Extension;
         bool needSize = effectiveMode == FenceSortMode.Size;
 
-        var entries = new List<PortalScanEntry>();
-        try
+        // 堆顶始终是显示顺序中最靠后的候选；降序也不能直接截断文件系统的枚举顺序。
+        var compare = CreateComparison(effectiveMode, descending);
+        var entries = new PriorityQueue<byte, PortalScanEntry>(
+            Comparer<PortalScanEntry>.Create((a, b) => compare(b, a)));
+        foreach (var info in EnumerateEntries(directoryPath, showHiddenFiles, token))
         {
-            var dirInfo = new DirectoryInfo(directoryPath);
-            foreach (var info in dirInfo.EnumerateFileSystemInfos())
-            {
-                if (ShouldIgnore(info, showHiddenFiles))
-                    continue;
-
-                bool isDir = info is DirectoryInfo;
-                entries.Add(new PortalScanEntry(
-                    name: info.Name,
-                    fullName: info.FullName,
-                    isDirectory: isDir,
-                    extension: needExtension && !isDir ? info.Extension : string.Empty,
-                    lastWriteUtc: needModified ? SafeLastWriteUtc(info) : default,
-                    length: needSize ? SafeFileLength(info) : 0));
-            }
-        }
-        catch
-        {
-            // 无权访问或目录暂不可用时返回已读取部分
+            bool isDir = info is DirectoryInfo;
+            var entry = new PortalScanEntry(
+                info.Name, info.FullName, isDir,
+                needExtension && !isDir ? info.Extension : string.Empty,
+                needModified ? SafeLastWriteUtc(info) : default,
+                needSize ? SafeFileLength(info) : 0);
+            if (entries.Count < MaxPortalItems)
+                entries.Enqueue(0, entry);
+            else
+                entries.EnqueueDequeue(0, entry);
         }
 
-        if (entries.Count == 0)
-            return result;
-
-        SortPortalEntries(entries, effectiveMode, descending);
-
-        int count = Math.Min(entries.Count, MaxPortalItems);
-        result.Capacity = count;
-        for (int i = 0; i < count; i++)
+        var result = new List<FenceItem>(entries.Count);
+        while (entries.TryDequeue(out _, out var entry))
         {
-            var entry = entries[i];
+            token.ThrowIfCancellationRequested();
             result.Add(new FenceItem
             {
                 Id = entry.FullName,
@@ -110,18 +144,18 @@ public static class FolderPortalService
             });
         }
 
+        result.Reverse();
         return result;
     }
 
-    private static void SortPortalEntries(
-        List<PortalScanEntry> entries,
+    private static Comparison<PortalScanEntry> CreateComparison(
         FenceSortMode effectiveMode,
         bool descending)
     {
         var nameComparer = StringComparer.CurrentCultureIgnoreCase;
         var extComparer = StringComparer.OrdinalIgnoreCase;
 
-        entries.Sort((a, b) =>
+        return (a, b) =>
         {
             // 始终文件夹优先分组，组内按选定维度排序
             if (a.IsDirectory != b.IsDirectory)
@@ -156,7 +190,7 @@ public static class FolderPortalService
                         ? nameComparer.Compare(b.Name, a.Name)
                         : nameComparer.Compare(a.Name, b.Name);
             }
-        });
+        };
     }
 
     private static DateTime SafeLastWriteUtc(FileSystemInfo info)

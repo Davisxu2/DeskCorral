@@ -42,9 +42,28 @@ public partial class CanvasSubFenceCard : UserControl
     public CanvasSubFenceCard()
     {
         InitializeComponent();
+        DataContextChanged += (_, _) => RebuildRows();
+        Loaded += (_, _) => RebuildRows();
     }
 
     private CanvasSubFenceViewModel? ViewModel => DataContext as CanvasSubFenceViewModel;
+    private IReadOnlyList<FenceItemTileViewModel>? _rowSource;
+    private int _columns;
+
+    private void OnCardViewportChanged(object sender, SizeChangedEventArgs e) => RebuildRows();
+
+    private void RebuildRows()
+    {
+        var tiles = ViewModel?.Tiles;
+        int columns = tiles is { Count: > 0 }
+            ? Math.Max(1, (int)((SubItemsControl.ActualWidth - 8 - SystemParameters.VerticalScrollBarWidth)
+                / (tiles[0].TileWidth + 6)))
+            : 1;
+        if (ReferenceEquals(_rowSource, tiles) && _columns == columns) return;
+        _columns = columns;
+        _rowSource = tiles;
+        SubItemsControl.ItemsSource = tiles?.Chunk(columns).ToList();
+    }
 
     public void BeginInlineRename(bool deferFocus = false)
     {
@@ -71,9 +90,10 @@ public partial class CanvasSubFenceCard : UserControl
 
     private void OnCardScrollPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        bool atBoundary = CardScrollViewer.ScrollableHeight <= 0 ||
-                          (e.Delta > 0 && CardScrollViewer.VerticalOffset <= 0.5) ||
-                          (e.Delta < 0 && CardScrollViewer.VerticalOffset >= CardScrollViewer.ScrollableHeight - 0.5);
+        if (sender is not ScrollViewer scroll) return;
+        bool atBoundary = scroll.ScrollableHeight <= 0 ||
+                          (e.Delta > 0 && scroll.VerticalOffset <= 0.5) ||
+                          (e.Delta < 0 && scroll.VerticalOffset >= scroll.ScrollableHeight - 0.5);
         if (!atBoundary) return;
 
         e.Handled = true;

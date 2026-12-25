@@ -78,6 +78,8 @@ public partial class OnboardingWindow : Window
     private readonly FenceManager _manager;
     private readonly List<CategoryRowViewModel> _rows = [];
     private readonly string[] _desktopDirs;
+    private readonly CancellationTokenSource _lifetime = new();
+    private List<AutoRuleEngine.Candidate>? _preview;
     private readonly bool _initialPerformanceMode;
     private bool _isClosing;
     /// <summary>手动勾选分类时程序化切到「自定义」单选，防止 Checked 事件重入导致按模板重置或重复刷新。</summary>
@@ -119,12 +121,28 @@ public partial class OnboardingWindow : Window
             }
         };
 
+        Closed += (_, _) =>
+        {
+            _lifetime.Cancel();
+            _lifetime.Dispose();
+        };
+        Loaded += OnWizardLoaded;
         BuildRows(OnboardingProfile.Office);
         WatchDesktopCheck.IsChecked = _manager.Settings.AutoWatchDesktopForRules;
         HideNativeIconsCheck.IsChecked = _manager.Settings.HideNativeDesktopIconsWhileRunning;
         _initialPerformanceMode = _manager.IsPerformanceModeActive;
         PerformanceModeCheck.IsChecked = _initialPerformanceMode;
-        RefreshPreviewCounts();
+    }
+
+    private async void OnWizardLoaded(object sender, RoutedEventArgs e)
+    {
+        var token = _lifetime.Token;
+        try
+        {
+            _preview = await AutoRuleEngine.ScanAsync(_desktopDirs, token);
+            if (!_isClosing && !token.IsCancellationRequested) RefreshPreviewCounts();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private void BuildRows(OnboardingProfile profile)
@@ -160,8 +178,9 @@ public partial class OnboardingWindow : Window
 
     private void RefreshPreviewCounts()
     {
+        if (_preview == null) return;
         var selected = _rows.Where(r => r.IsSelected).Select(r => r.Category).ToList();
-        var counts = AutoRuleEngine.PreviewOnboardingMatches(_desktopDirs, _manager.Settings, selected);
+        var counts = AutoRuleEngine.PreviewCandidates(_preview, _manager.Settings, selected);
         int total = 0;
         foreach (var row in _rows)
         {
@@ -232,7 +251,7 @@ public partial class OnboardingWindow : Window
         Close();
     }
 
-    private void OnApplyClick(object sender, RoutedEventArgs e)
+    private async void OnApplyClick(object sender, RoutedEventArgs e)
     {
         if (_isClosing) return;
         _isClosing = true;
@@ -243,6 +262,16 @@ public partial class OnboardingWindow : Window
         bool hideNativeIcons = HideNativeIconsCheck.IsChecked == true;
         bool perfChecked = PerformanceModeCheck.IsChecked == true;
 
+        IsEnabled = false;
+        var token = _lifetime.Token;
+        List<AutoRuleEngine.Candidate> candidates;
+        try
+        {
+            candidates = await AutoRuleEngine.ScanAsync(_desktopDirs, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        if (token.IsCancellationRequested) return;
+
         if (perfChecked != _initialPerformanceMode)
         {
             _manager.SetPerformanceModePreference(perfChecked
@@ -250,12 +279,8 @@ public partial class OnboardingWindow : Window
                 : PerformanceModePreference.Off);
         }
 
-        _manager.ApplyOnboardingSelection(
-            _desktopDirs,
-            selected,
-            keepMemo,
-            watchDesktop,
-            hideNativeIcons);
+        var result = AutoRuleEngine.ApplyOnboardingCandidates(_manager.Settings, candidates, selected, keepMemo);
+        _manager.FinishOnboarding(result, watchDesktop, hideNativeIcons);
         Close();
     }
 }

@@ -7,9 +7,9 @@ namespace DeskCorral.Tests;
 public sealed class RenderPerformancePolicyTests
 {
     [Theory]
-    [InlineData(false, false, false, false, PetRenderMode.Awake20Fps)]
+    [InlineData(false, false, false, false, PetRenderMode.Awake12Fps)]
     [InlineData(false, false, false, true, PetRenderMode.PausedIdle)]
-    [InlineData(false, false, true, false, PetRenderMode.Capped15Fps)]
+    [InlineData(false, false, true, false, PetRenderMode.Sleep6Fps)]
     [InlineData(false, false, true, true, PetRenderMode.PausedIdle)]
     [InlineData(false, true, false, false, PetRenderMode.HighRefresh)]
     [InlineData(false, true, false, true, PetRenderMode.PausedIdle)]
@@ -26,6 +26,15 @@ public sealed class RenderPerformancePolicyTests
     public void ResolvePetRenderMode_CoversAllStates(bool limited, bool active, bool sleeping, bool paused, PetRenderMode expected)
     {
         Assert.Equal(expected, RenderPerformancePolicy.ResolvePetRenderMode(limited, active, sleeping, paused));
+    }
+
+    [Theory]
+    [InlineData(PetRenderMode.Awake12Fps, 12)]
+    [InlineData(PetRenderMode.Sleep6Fps, 6)]
+    [InlineData(PetRenderMode.Capped15Fps, 15)]
+    public void PetTimer_DistinguishesIdleAndLimitedActiveCadences(PetRenderMode mode, int fps)
+    {
+        Assert.Equal(1.0 / fps, RenderPerformancePolicy.PetTimerInterval(mode).TotalSeconds, precision: 6);
     }
 
     [Theory]

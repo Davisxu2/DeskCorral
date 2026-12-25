@@ -816,28 +816,43 @@ public static class FenceItemHelper
     public static List<FenceItem> SortCustomItems(
         IReadOnlyList<FenceItem> items,
         FenceSortMode sortMode,
-        bool descending)
+        bool descending) => SortCustomItems(items, sortMode, descending, CancellationToken.None);
+
+    internal static List<FenceItem> SortCustomItems(
+        IReadOnlyList<FenceItem> items, FenceSortMode sortMode, bool descending, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (sortMode == FenceSortMode.Manual || items.Count <= 1)
             return items.ToList();
 
+        DateTime Modified(FenceItem item)
+        {
+            token.ThrowIfCancellationRequested();
+            return SafeGetLastWriteUtc(item);
+        }
+        long Size(FenceItem item)
+        {
+            token.ThrowIfCancellationRequested();
+            return SafeGetFileSize(item);
+        }
+
         var byGroupAndFolder = items
-            .OrderByDescending(i => i.IsGroup)
+            .OrderByDescending(i => { token.ThrowIfCancellationRequested(); return i.IsGroup; })
             .ThenByDescending(i => i.IsDirectory);
 
         return sortMode switch
         {
             FenceSortMode.ModifiedDate => (descending
-                ? byGroupAndFolder.ThenByDescending(SafeGetLastWriteUtc).ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                : byGroupAndFolder.ThenBy(SafeGetLastWriteUtc).ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)).ToList(),
+                ? byGroupAndFolder.ThenByDescending(Modified).ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                : byGroupAndFolder.ThenBy(Modified).ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)).ToList(),
 
             FenceSortMode.Extension => (descending
                 ? byGroupAndFolder.ThenByDescending(GetSortExtension, StringComparer.OrdinalIgnoreCase).ThenByDescending(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 : byGroupAndFolder.ThenBy(GetSortExtension, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)).ToList(),
 
             FenceSortMode.Size => (descending
-                ? byGroupAndFolder.ThenByDescending(SafeGetFileSize).ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                : byGroupAndFolder.ThenBy(SafeGetFileSize).ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)).ToList(),
+                ? byGroupAndFolder.ThenByDescending(Size).ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                : byGroupAndFolder.ThenBy(Size).ThenBy(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)).ToList(),
 
             _ => (descending
                 ? byGroupAndFolder.ThenByDescending(i => i.DisplayName, StringComparer.CurrentCultureIgnoreCase)

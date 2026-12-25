@@ -12,12 +12,15 @@ public sealed class StorageService : IDisposable
 {
     private readonly ConfigFileStore _store;
     private readonly object _saveLock = new();
+    private readonly object _writerLock = new();
     private System.Threading.Timer? _debounceTimer;
     private DispatcherTimer? _uiDebounceTimer;
     private AppSettings? _uiPendingSettings;
-    private byte[]? _pendingUtf8Bytes;
-    private IReadOnlyList<BackupMemoAssetRef>? _pendingBackupAssetRefs;
-    private bool _pendingBackupEnabled;
+    private sealed record Snapshot(byte[] Bytes, IReadOnlyList<BackupMemoAssetRef> Assets, bool BackupEnabled);
+    private Snapshot? _pending;
+    private int _retryCount;
+    private bool _failureReported;
+    public event Action<Exception>? AutoSaveFailed;
     private DateOnly _lastAutoBackupDate;
     private volatile bool _disposed;
 
@@ -56,17 +59,21 @@ public sealed class StorageService : IDisposable
             return;
         }
 
-        byte[] snapshot = ConfigFileStore.SerializeToUtf8Bytes(settings);
-        var assetRefs = settings.EnableAutoBackup ? BackupArchiveService.CaptureMemoAssetRefs(settings) : [];
-        bool backupEnabled = settings.EnableAutoBackup;
+        QueueSnapshot(settings, 300);
+    }
+
+    private void QueueSnapshot(AppSettings settings, int delayMs)
+    {
+        var snapshot = new Snapshot(ConfigFileStore.SerializeToUtf8Bytes(settings),
+            settings.EnableAutoBackup ? BackupArchiveService.CaptureMemoAssetRefs(settings) : [],
+            settings.EnableAutoBackup);
         lock (_saveLock)
         {
             if (_disposed) return;
-            _pendingUtf8Bytes = snapshot;
-            _pendingBackupAssetRefs = assetRefs;
-            _pendingBackupEnabled = backupEnabled;
+            _pending = snapshot;
+            _retryCount = 0;
             _debounceTimer ??= new System.Threading.Timer(_ => FlushPendingBytes(), null, Timeout.Infinite, Timeout.Infinite);
-            _debounceTimer.Change(300, Timeout.Infinite);
+            _debounceTimer.Change(delayMs, Timeout.Infinite);
         }
     }
 
@@ -83,17 +90,7 @@ public sealed class StorageService : IDisposable
         _uiPendingSettings = null;
         if (pending == null) return;
 
-        byte[] snapshot = ConfigFileStore.SerializeToUtf8Bytes(pending);
-        var assetRefs = pending.EnableAutoBackup ? BackupArchiveService.CaptureMemoAssetRefs(pending) : [];
-        bool backupEnabled = pending.EnableAutoBackup;
-        lock (_saveLock)
-        {
-            if (_disposed) return;
-            _pendingUtf8Bytes = snapshot;
-            _pendingBackupAssetRefs = assetRefs;
-            _pendingBackupEnabled = backupEnabled;
-        }
-        _ = Task.Run(FlushPendingBytes);
+        QueueSnapshot(pending, 0);
     }
 
     public void SaveNow(AppSettings settings)
@@ -101,13 +98,15 @@ public sealed class StorageService : IDisposable
         StopUiDebounceTimer();
 
         byte[] utf8 = ConfigFileStore.SerializeToUtf8Bytes(settings);
-        lock (_saveLock)
+        lock (_writerLock)
         {
-            _pendingUtf8Bytes = null;
-            _pendingBackupAssetRefs = null;
-            _pendingBackupEnabled = false;
-            _debounceTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            lock (_saveLock)
+            {
+                _pending = null;
+                _debounceTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            }
             _store.WriteAtomicUtf8(utf8);
+            _failureReported = false;
         }
     }
 
@@ -150,40 +149,60 @@ public sealed class StorageService : IDisposable
     public static AppSettings CreateDefaultSettings() =>
         ConfigFileStore.CreateDefaultSettings();
 
-    private void FlushPendingBytes()
+    private void FlushPendingBytes(bool final = false)
     {
-        byte[]? bytes;
-        IReadOnlyList<BackupMemoAssetRef>? assetRefs;
-        bool backupEnabled;
-        lock (_saveLock)
+        Snapshot? snapshot;
+        Exception? failure = null;
+        lock (_writerLock)
         {
-            bytes = _pendingUtf8Bytes;
-            _pendingUtf8Bytes = null;
-            assetRefs = _pendingBackupAssetRefs;
-            _pendingBackupAssetRefs = null;
-            backupEnabled = _pendingBackupEnabled;
-            _pendingBackupEnabled = false;
-            if (bytes == null) return;
+            lock (_saveLock)
+            {
+                if (_disposed && !final) return;
+                snapshot = _pending;
+                if (snapshot == null) return;
+            }
 
             try
             {
-                _store.WriteAtomicUtf8(bytes);
+                _store.WriteAtomicUtf8(snapshot.Bytes);
+                _failureReported = false;
+                lock (_saveLock)
+                {
+                    if (ReferenceEquals(_pending, snapshot)) _pending = null;
+                }
             }
-            catch
+            catch (Exception ex) when (!final && (ex is IOException or UnauthorizedAccessException))
             {
-                // 静默忽略后台写入偶发 IO 冲突
-                return;
+                System.Diagnostics.Trace.TraceWarning("自动保存失败：{0}", ex.Message);
+                lock (_saveLock)
+                {
+                    // 写盘期间可能已经有更新的快照，旧重试不能覆盖它或重置其定时器。
+                    if (_disposed || !ReferenceEquals(_pending, snapshot)) return;
+                    if (_retryCount < 3)
+                    {
+                        _debounceTimer?.Change(300 << _retryCount++, Timeout.Infinite);
+                        return;
+                    }
+                    if (_failureReported) return;
+                    _failureReported = true;
+                    failure = ex;
+                }
             }
         }
 
-        if (!_disposed && backupEnabled)
+        if (failure != null)
+        {
+            AutoSaveFailed?.Invoke(failure);
+            return;
+        }
+        if (!_disposed && snapshot.BackupEnabled)
         {
             var today = DateOnly.FromDateTime(DateTime.Now);
             if (_lastAutoBackupDate != today)
             {
                 if (BackupArchiveService.TryEnsureDailyAutoBackupFromSnapshot(
-                        bytes,
-                        assetRefs ?? [],
+                        snapshot.Bytes,
+                        snapshot.Assets,
                         enableAutoBackup: true,
                         _store.ConfigDirectory,
                         backupDirOverride: null,
@@ -199,7 +218,12 @@ public sealed class StorageService : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
+        lock (_saveLock)
+        {
+            _disposed = true;
+            _debounceTimer?.Dispose();
+            _debounceTimer = null;
+        }
 
         var uiTimer = _uiDebounceTimer;
         if (uiTimer != null && uiTimer.Dispatcher.CheckAccess())
@@ -216,7 +240,6 @@ public sealed class StorageService : IDisposable
         {
             StopUiDebounceTimer();
         }
-        FlushPendingBytes();
-        _debounceTimer?.Dispose();
+        FlushPendingBytes(final: true);
     }
 }

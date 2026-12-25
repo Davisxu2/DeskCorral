@@ -47,7 +47,7 @@ public partial class QuickSearchWindow : Window
 
     private readonly FenceManager _manager;
     private readonly List<FenceData> _fenceSnapshot;
-    private readonly Func<FenceData, IReadOnlyList<FenceItem>> _cachedPortalLoader;
+    private readonly FenceSearchService.SearchSession _searchSession = new();
     private CancellationTokenSource? _searchCts;
     private long _searchGeneration;
     private bool _isClosing;
@@ -58,7 +58,6 @@ public partial class QuickSearchWindow : Window
         InitializeComponent();
         _manager = manager;
         _fenceSnapshot = FenceSearchService.SnapshotFences(manager.Settings.Fences);
-        _cachedPortalLoader = FenceSearchService.CreateCachedPortalItemLoader();
 
         SourceInitialized += (_, _) =>
         {
@@ -211,11 +210,7 @@ public partial class QuickSearchWindow : Window
                 }
                 if (token.IsCancellationRequested) return;
 
-                var matches = FenceSearchService.Search(
-                    _fenceSnapshot,
-                    query,
-                    maxResults: 24,
-                    portalItemLoader: _cachedPortalLoader);
+                var matches = _searchSession.Search(_fenceSnapshot, query, 24, token);
                 if (token.IsCancellationRequested) return;
 
                 bool translationEnabled = _manager.Settings.Translation.Enabled &&

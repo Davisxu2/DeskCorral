@@ -1233,9 +1233,11 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void OnRunRulesNowClick(object sender, RoutedEventArgs e)
+    private async void OnRunRulesNowClick(object sender, RoutedEventArgs e)
     {
-        int added = _manager.RunAutoRulesOnDesktop(showNotification: false);
+        RuleStatusText.Text = "正在扫描桌面…";
+        int added = await _manager.RunAutoRulesOnDesktopAsync(showNotification: false);
+        if (!IsLoaded) return;
         RuleStatusText.Text = added > 0
             ? $"整理完成：已新增归类 {added} 个桌面条目到对应围栏。"
             : "整理完成：没有新增匹配条目（所有匹配项已在对应围栏中）。";

@@ -129,7 +129,7 @@ public static class FenceInventoryService
             return new IpcCommandResponse { Ok = false, Error = "检索关键词不能为空" };
 
         int limit = Math.Clamp(request.Limit ?? DefaultSearchLimit, 1, MaxSearchLimit);
-        var results = FenceSearchService.Search(fences, query, limit, FenceSearchService.CreateCachedPortalItemLoader());
+        var results = FenceSearchService.Search(fences, query, limit);
         var fenceById = fences.DistinctBy(f => f.Id).ToDictionary(f => f.Id, StringComparer.Ordinal);
 
         var hits = results

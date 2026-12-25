@@ -75,6 +75,9 @@ public partial class FenceItemsView : UserControl
     public event Action<CanvasSubFenceViewModel>? SubFenceContextMenuRequested;
     public event Action? ViewportScrolled;
     public event Action? ViewportWidthChanged;
+    internal event Action<HashSet<FenceItemTileViewModel>>? VisibleTilesChanged;
+    private readonly HashSet<FrameworkElement> _realizedTiles = [];
+    private bool _visibilityQueued;
 
     /// <summary>宿主决定当前是否允许右键画框（例如仅自定义围栏、无搜索过滤、无隐私遮罩时）。</summary>
     public Func<bool>? CanStartMarquee { get; set; }
@@ -105,6 +108,44 @@ public partial class FenceItemsView : UserControl
     {
         InitializeComponent();
         ItemsPanel.Loaded += (_, _) => EnsureScrollViewerHooked();
+        ItemsViewportHost.AddHandler(ScrollViewer.ScrollChangedEvent,
+            new ScrollChangedEventHandler((_, _) => QueueVisibleTiles()), true);
+        ItemsViewportHost.SizeChanged += (_, _) => QueueVisibleTiles();
+    }
+
+    private void OnTileLoaded(object sender, RoutedEventArgs e)
+    {
+        _realizedTiles.Add((FrameworkElement)sender);
+        QueueVisibleTiles();
+    }
+
+    private void OnTileUnloaded(object sender, RoutedEventArgs e)
+    {
+        _realizedTiles.Remove((FrameworkElement)sender);
+        QueueVisibleTiles();
+    }
+
+    private void OnTileVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => QueueVisibleTiles();
+
+    internal void QueueVisibleTiles()
+    {
+        if (_visibilityQueued || VisibleTilesChanged == null) return;
+        _visibilityQueued = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _visibilityQueued = false;
+            var visible = new HashSet<FenceItemTileViewModel>();
+            var viewport = new Rect(ItemsViewportHost.RenderSize);
+            viewport.Inflate(0, 90); // 提前加载紧邻视口的一行，避免滚动时闪白。
+            foreach (var tile in _realizedTiles)
+            {
+                if (!tile.IsVisible || tile.DataContext is not FenceItemTileViewModel vm ||
+                    !ItemsViewportHost.IsAncestorOf(tile)) continue;
+                var bounds = tile.TransformToAncestor(ItemsViewportHost).TransformBounds(new Rect(tile.RenderSize));
+                if (viewport.IntersectsWith(bounds)) visible.Add(vm);
+            }
+            VisibleTilesChanged?.Invoke(visible);
+        }, DispatcherPriority.Loaded);
     }
 
     public void UpdateBreadcrumbs(
@@ -297,6 +338,7 @@ public partial class FenceItemsView : UserControl
 
     private void OnTileDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        QueueVisibleTiles();
         // 行容器回收复用时重置悬停/弹跳动画，避免残留位移或缩放
         if (sender is FrameworkElement fe && fe.RenderTransform is TransformGroup group)
         {
@@ -721,4 +763,3 @@ public sealed class FenceRowTemplateSelector : DataTemplateSelector
             _ => TilesTemplate
         };
 }
-

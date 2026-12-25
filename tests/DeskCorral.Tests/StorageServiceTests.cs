@@ -349,6 +349,52 @@ public sealed class StorageServiceTests : IDisposable
         Assert.Equal(FenceBackdropMode.AlwaysGaussianBlur, loaded.BackdropMode);
     }
 
+    [Fact]
+    public async Task AutoSave_RetriesTheSameSnapshotWhenDestinationRecovers()
+    {
+        string path = Path.Combine(_tempDir, "config.json");
+        Directory.CreateDirectory(path);
+        using var storage = new StorageService(path);
+        storage.ScheduleSave(new AppSettings { EnableAutoBackup = false, AiOrganizePreferences = "retry" });
+        await WaitUntilAsync(() => File.Exists(path + ".tmp"));
+        Directory.Delete(path);
+        await WaitUntilAsync(() => File.Exists(path));
+        Assert.Equal("retry", storage.Load().AiOrganizePreferences);
+    }
+
+    [Fact]
+    public async Task AutoSave_PersistentFailureRaisesOneWarningAndRetainsLatestSnapshot()
+    {
+        string path = Path.Combine(_tempDir, "config.json");
+        Directory.CreateDirectory(path);
+        var warning = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reports = 0;
+        using (var storage = new StorageService(path))
+        {
+            storage.AutoSaveFailed += ex =>
+            {
+                Interlocked.Increment(ref reports);
+                warning.TrySetResult(ex);
+            };
+            var settings = new AppSettings { EnableAutoBackup = false, AiOrganizePreferences = "old" };
+            storage.ScheduleSave(settings);
+            await WaitUntilAsync(() => File.Exists(path + ".tmp"));
+            settings.AiOrganizePreferences = "latest";
+            storage.ScheduleSave(settings);
+            var error = await warning.Task.WaitAsync(TimeSpan.FromSeconds(12));
+            Assert.True(error is IOException or UnauthorizedAccessException);
+            Directory.Delete(path);
+        }
+        Assert.Equal(1, reports);
+        Assert.Equal("latest", new ConfigFileStore(path).Load().AiOrganizePreferences);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> ready)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!ready()) await Task.Delay(15, timeout.Token);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

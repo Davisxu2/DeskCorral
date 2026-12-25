@@ -115,6 +115,24 @@ public sealed class AutoRuleEngineTests : IDisposable
         Assert.Null(AutoRuleEngine.TryRouteSinglePath(pdfFile, settings));
     }
 
+    [Fact]
+    public void WatcherCandidates_UseSameDirectoryAndHiddenRulesAsManualScan()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_tempDir, "project"));
+        string hidden = Path.Combine(_tempDir, "hidden.txt");
+        File.WriteAllText(hidden, string.Empty);
+        File.SetAttributes(hidden, FileAttributes.Hidden);
+        var settings = new AppSettings
+        {
+            Fences = [new FenceData { Id = "target", Kind = FenceKind.Custom }],
+            Rules = [new AutoRule { TargetFenceId = "target", Extensions = "folder,.txt" }]
+        };
+        Assert.Null(AutoRuleEngine.TryRouteSinglePath(hidden, settings));
+        Assert.Equal("target", AutoRuleEngine.TryRouteSinglePath(folder.FullName, settings));
+        Assert.Null(AutoRuleEngine.TryRouteSinglePath(folder.FullName, settings));
+        Assert.True(Assert.Single(settings.Fences[0].Items).IsDirectory);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

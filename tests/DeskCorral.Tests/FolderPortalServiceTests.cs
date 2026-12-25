@@ -1,4 +1,5 @@
 using System.IO;
+using DeskCorral.Models;
 using DeskCorral.Services;
 
 namespace DeskCorral.Tests;
@@ -92,6 +93,57 @@ public sealed class FolderPortalServiceTests : IDisposable
 
         var byExtDesc = FolderPortalService.ScanDirectory(_tempDir, Models.FenceSortMode.Extension, descending: true);
         Assert.Equal(["DirA", "beta.zip", "alpha.doc"], byExtDesc.Select(i => i.DisplayName).ToArray());
+    }
+
+    [Fact]
+    public void DisplayLimitDoesNotTruncateSearchPreviewOrOrganization()
+    {
+        for (int i = 401; i > 0; i--)
+            File.WriteAllText(Path.Combine(_tempDir, $"report{i:D3}.pdf"), string.Empty);
+
+        var displayed = FolderPortalService.ScanDirectory(_tempDir);
+        Assert.Equal(400, displayed.Count);
+        Assert.Equal("report400.pdf", displayed[^1].DisplayName);
+        var reverse = FolderPortalService.ScanDirectory(_tempDir, FenceSortMode.Name, descending: true);
+        Assert.Equal("report401.pdf", reverse[0].DisplayName);
+        Assert.Equal("report002.pdf", reverse[^1].DisplayName);
+
+        var portal = new FenceData { Kind = FenceKind.FolderPortal, PortalPath = _tempDir };
+        var session = new FenceSearchService.SearchSession();
+        foreach (int index in new[] { 240, 241, 400, 401 })
+        {
+            string name = $"report{index:D3}.pdf";
+            Assert.Equal(name, Assert.Single(session.Search([portal], name, 1, CancellationToken.None)).PrimaryText);
+            Assert.Equal(name, Assert.Single(FenceSearchService.Search([portal], name, 1)).PrimaryText);
+        }
+        Assert.Equal(24, session.Search([portal], "report", 24, CancellationToken.None).Count);
+        var settings = new AppSettings();
+        var docs = AutoRuleEngine.OnboardingCategories.Single(c => c.Key == "docs");
+        Assert.Equal(401, AutoRuleEngine.PreviewOnboardingMatches([_tempDir], settings, [docs])["docs"]);
+        var first = AutoRuleEngine.ApplyOnboardingCategories(settings, [_tempDir], [docs], false);
+        Assert.Equal(401, first.AddedCount);
+        Assert.Single(first.AffectedFenceIds);
+        Assert.Equal(0, AutoRuleEngine.OrganizeDirectory(_tempDir, settings).AddedCount);
+        Assert.Equal(401, Directory.GetFiles(_tempDir).Length);
+    }
+
+    [Fact]
+    public void CancellationStopsEnumerationAndDoesNotPoisonTheNextQuery()
+    {
+        using var source = new CancellationTokenSource();
+        var portal = new FenceData { Kind = FenceKind.FolderPortal, PortalPath = _tempDir };
+        File.WriteAllText(Path.Combine(_tempDir, "fresh.txt"), "fresh");
+        Assert.Throws<OperationCanceledException>(() =>
+            FenceSearchService.Search([portal], "fresh", 1, _ =>
+            {
+                source.Cancel();
+                return [new FenceItem { DisplayName = "fresh.txt", TargetPath = "fresh.txt" }];
+            }, source.Token));
+        Assert.Throws<OperationCanceledException>(() =>
+            FolderPortalService.ScanDirectory(_tempDir, FenceSortMode.Name, false, false, source.Token));
+        var session = new FenceSearchService.SearchSession();
+        Assert.Throws<OperationCanceledException>(() => session.Search([portal], "fresh", 1, source.Token));
+        Assert.Equal("fresh.txt", Assert.Single(session.Search([portal], "fresh", 1, CancellationToken.None)).PrimaryText);
     }
 
     public void Dispose()

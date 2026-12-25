@@ -47,7 +47,11 @@ public static class AutoRuleEngine
     public static Dictionary<string, int> PreviewOnboardingMatches(
         IEnumerable<string> directories,
         AppSettings currentSettings,
-        IEnumerable<OnboardingCategory> selectedCategories)
+        IEnumerable<OnboardingCategory> selectedCategories) =>
+        PreviewCandidates(directories.SelectMany(EnumerateCandidates), currentSettings, selectedCategories);
+
+    internal static Dictionary<string, int> PreviewCandidates(
+        IEnumerable<Candidate> candidates, AppSettings currentSettings, IEnumerable<OnboardingCategory> selectedCategories)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         var active = selectedCategories.ToList();
@@ -77,24 +81,12 @@ public static class AutoRuleEngine
             .ToList();
 
         var seenCandidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string dir in directories)
+        foreach (var candidate in candidates)
         {
-            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
-                continue;
-
-            foreach (var candidate in FolderPortalService.ScanDirectory(dir))
-            {
-                if (!seenCandidates.Add(candidate.TargetPath))
-                    continue;
-                if (existingPaths.Contains(candidate.TargetPath))
-                    continue;
-
-                var matched = MatchRule(candidate.TargetPath, candidate.IsDirectory, tempRules);
-                if (matched != null && counts.ContainsKey(matched.TargetFenceId))
-                {
-                    counts[matched.TargetFenceId]++;
-                }
-            }
+            if (!seenCandidates.Add(candidate.TargetPath) || existingPaths.Contains(candidate.TargetPath)) continue;
+            var matched = MatchRule(candidate.TargetPath, candidate.IsDirectory, tempRules);
+            if (matched != null && counts.ContainsKey(matched.TargetFenceId))
+                counts[matched.TargetFenceId]++;
         }
 
         return counts;
@@ -146,10 +138,14 @@ public static class AutoRuleEngine
         AppSettings settings,
         IEnumerable<string> directories,
         IReadOnlyList<OnboardingCategory> selectedCategories,
-        bool ensureTodayMemo)
+        bool ensureTodayMemo) =>
+        ApplyOnboardingCandidates(settings, directories.SelectMany(EnumerateCandidates), selectedCategories, ensureTodayMemo);
+
+    internal static OrganizeResult ApplyOnboardingCandidates(
+        AppSettings settings, IEnumerable<Candidate> candidates,
+        IReadOnlyList<OnboardingCategory> selectedCategories, bool ensureTodayMemo)
     {
         var affectedFences = new HashSet<string>(StringComparer.Ordinal);
-        int totalAdded = 0;
 
         // 当通过向导重新定制分类时，清理仍保持出厂状态的首启预置重叠规则，避免截胡新分类（如 .xlsx/.png/.zip）；
         // 用户改过后缀或关键词的同名规则一律保留
@@ -249,16 +245,9 @@ public static class AutoRuleEngine
                 f.MemoChecklist.All(item => DefaultTodayMemoTips.Contains(item.Text, StringComparer.Ordinal)));
         }
 
-        foreach (string dir in directories)
-        {
-            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
-                continue;
-            var res = OrganizeDirectory(dir, settings);
-            totalAdded += res.AddedCount;
-            affectedFences.UnionWith(res.AffectedFenceIds);
-        }
-
-        return new OrganizeResult(totalAdded, affectedFences);
+        var res = OrganizeCandidates(candidates, settings);
+        affectedFences.UnionWith(res.AffectedFenceIds);
+        return new OrganizeResult(res.AddedCount, affectedFences);
     }
 
     /// <summary>
@@ -301,15 +290,28 @@ public static class AutoRuleEngine
     /// <summary>
     /// 扫描指定目录（如桌面），按规则将匹配的条目归类至对应自定义围栏（自动去重）。
     /// </summary>
-    public static OrganizeResult OrganizeDirectory(string directoryPath, AppSettings settings)
+    public static OrganizeResult OrganizeDirectory(string directoryPath, AppSettings settings) =>
+        OrganizeCandidates(EnumerateCandidates(directoryPath), settings);
+
+    internal readonly record struct Candidate(string TargetPath, bool IsDirectory)
+    {
+        public string Name => Path.GetFileName(TargetPath);
+    }
+
+    private static IEnumerable<Candidate> EnumerateCandidates(string directoryPath) =>
+        EnumerateCandidates(directoryPath, CancellationToken.None);
+
+    private static IEnumerable<Candidate> EnumerateCandidates(string directoryPath, CancellationToken token) =>
+        FolderPortalService.EnumerateEntries(directoryPath, showHiddenFiles: false, token)
+            .Select(info => new Candidate(info.FullName, info is DirectoryInfo));
+
+    internal static Task<List<Candidate>> ScanAsync(IEnumerable<string> directories, CancellationToken token) =>
+        Task.Run(() => directories.SelectMany(dir => EnumerateCandidates(dir, token)).ToList(), token);
+
+    internal static OrganizeResult OrganizeCandidates(IEnumerable<Candidate> items, AppSettings settings)
     {
         var affectedFences = new HashSet<string>(StringComparer.Ordinal);
         int added = 0;
-
-        if (!Directory.Exists(directoryPath))
-            return new OrganizeResult(0, affectedFences);
-
-        var items = FolderPortalService.ScanDirectory(directoryPath);
         var fenceLookup = settings.Fences
             .Where(f => f.Kind == FenceKind.Custom)
             .ToDictionary(f => f.Id, StringComparer.Ordinal);
@@ -319,6 +321,8 @@ public static class AutoRuleEngine
             fenceLookup.Values.SelectMany(f => FenceItemHelper.EnumerateAllEntries(f.Items)).Select(i => i.TargetPath),
             StringComparer.OrdinalIgnoreCase);
 
+        // 只排序实际新增的条目；显示数量上限不应影响规则和预览。
+        var additions = new List<(Candidate Item, FenceData Target)>();
         foreach (var candidate in items)
         {
             if (existingPaths.Contains(candidate.TargetPath))
@@ -331,13 +335,19 @@ public static class AutoRuleEngine
             if (!fenceLookup.TryGetValue(matched.TargetFenceId, out var targetFence))
                 continue;
 
+            additions.Add((candidate, targetFence));
+            existingPaths.Add(candidate.TargetPath);
+        }
+
+        foreach (var (candidate, targetFence) in additions.OrderByDescending(a => a.Item.IsDirectory)
+                     .ThenBy(a => a.Item.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
             targetFence.Items.Add(new FenceItem
             {
-                DisplayName = candidate.DisplayName,
+                DisplayName = FolderPortalService.GetFriendlyDisplayName(candidate.Name, candidate.IsDirectory),
                 TargetPath = candidate.TargetPath,
                 IsDirectory = candidate.IsDirectory
             });
-            existingPaths.Add(candidate.TargetPath);
             affectedFences.Add(targetFence.Id);
             added++;
         }
@@ -350,44 +360,31 @@ public static class AutoRuleEngine
     /// </summary>
     public static string? TryRouteSinglePath(string fullPath, AppSettings settings)
     {
-        bool isDir = Directory.Exists(fullPath);
-        if (!isDir && !File.Exists(fullPath)) return null;
+        return OrganizeCandidates(ProbePaths([fullPath], CancellationToken.None), settings)
+            .AffectedFenceIds.FirstOrDefault();
+    }
 
-        try
+    internal static List<Candidate> ProbePaths(IEnumerable<string> paths, CancellationToken token)
+    {
+        var candidates = new List<Candidate>();
+        foreach (var path in paths)
         {
-            var attrs = File.GetAttributes(fullPath);
-            if ((attrs & FileAttributes.Hidden) != 0 || (attrs & FileAttributes.System) != 0)
-                return null;
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            try
+            {
+                var info = new FileInfo(path);
+                var attributes = info.Attributes;
+                if (attributes == (FileAttributes)(-1) || FolderPortalService.ShouldIgnore(info, false))
+                    continue;
+                candidates.Add(new Candidate(path, (attributes & FileAttributes.Directory) != 0));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                System.Diagnostics.Trace.TraceWarning("无法读取新增桌面条目：{0}", ex.Message);
+            }
         }
-        catch
-        {
-            return null;
-        }
-
-        string fileName = Path.GetFileName(fullPath);
-        if (fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) ||
-            fileName.Equals("thumbs.db", StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        bool alreadyExists = settings.Fences
-            .Where(f => f.Kind == FenceKind.Custom)
-            .Any(f => FenceItemHelper.ContainsPath(f.Items, fullPath, recursive: true));
-        if (alreadyExists) return null;
-
-        var matched = MatchRule(fullPath, isDir, settings.Rules);
-        if (matched == null) return null;
-
-        var targetFence = settings.Fences.FirstOrDefault(
-            f => f.Kind == FenceKind.Custom && f.Id == matched.TargetFenceId);
-        if (targetFence == null) return null;
-
-        targetFence.Items.Add(new FenceItem
-        {
-            DisplayName = FolderPortalService.GetFriendlyDisplayName(fileName, isDir),
-            TargetPath = fullPath,
-            IsDirectory = isDir
-        });
-        return targetFence.Id;
+        return candidates;
     }
 
     private static bool MatchesExtensions(string extension, bool isDirectory, string ruleExtensions)

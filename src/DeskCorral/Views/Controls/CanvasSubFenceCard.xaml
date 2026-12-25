@@ -142,24 +142,42 @@
 
                 <!-- 子围栏内容区：直接把文件、快捷方式或父围栏图标拖放进来 -->
                 <Grid Grid.Row="1" Visibility="{Binding ContentVisibility}" Background="Transparent">
-                    <ScrollViewer x:Name="CardScrollViewer"
-                                  Focusable="False"
-                                  views:SmoothScrollBehavior.IsEnabled="True"
-                                  VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled"
-                                  Padding="4,2,4,6"
-                                  PreviewMouseWheel="OnCardScrollPreviewMouseWheel">
-                        <ItemsControl x:Name="SubItemsControl"
-                                      ItemsSource="{Binding Tiles}"
-                                      ItemTemplateSelector="{Binding TileTemplateSelector, ElementName=RootCard}"
-                                      Focusable="False">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel Orientation="Horizontal"/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                        </ItemsControl>
-                    </ScrollViewer>
+                    <ItemsControl x:Name="SubItemsControl" Focusable="False"
+                                  VirtualizingPanel.IsVirtualizing="True"
+                                  VirtualizingPanel.VirtualizationMode="Recycling"
+                                  VirtualizingPanel.CacheLength="0.25"
+                                  VirtualizingPanel.ScrollUnit="Pixel"
+                                  SizeChanged="OnCardViewportChanged">
+                        <ItemsControl.Template>
+                            <ControlTemplate TargetType="ItemsControl">
+                                <ScrollViewer Focusable="False" CanContentScroll="True"
+                                              views:SmoothScrollBehavior.IsEnabled="True"
+                                              VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              Padding="4,2,4,6"
+                                              PreviewMouseWheel="OnCardScrollPreviewMouseWheel">
+                                    <ItemsPresenter/>
+                                </ScrollViewer>
+                            </ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel Orientation="Vertical"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <ItemsControl ItemsSource="{Binding}" Focusable="False"
+                                    ItemTemplateSelector="{Binding TileTemplateSelector, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
 
                     <TextBlock Text="拖放文件或图标至此"
                                Visibility="{Binding EmptyHintVisibility}"

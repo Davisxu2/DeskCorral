@@ -37,7 +37,35 @@ public sealed record FenceSearchResult(
 public static class FenceSearchService
 {
     private const int DefaultMaxResults = 24;
-    private const int MaxPortalItemsPerFence = 240;
+    private readonly record struct PortalFile(string DisplayName, string TargetPath, bool IsDirectory);
+
+    private sealed class RankedResults(int limit)
+    {
+        private int _sequence;
+        private readonly PriorityQueue<FenceSearchResult, (int Score, int Length, string Name, int Index)> _heap =
+            new(Comparer<(int Score, int Length, string Name, int Index)>.Create((a, b) =>
+            {
+                int order = a.Score.CompareTo(b.Score);
+                if (order == 0) order = b.Length.CompareTo(a.Length);
+                if (order == 0) order = StringComparer.CurrentCultureIgnoreCase.Compare(b.Name, a.Name);
+                return order != 0 ? order : b.Index.CompareTo(a.Index);
+            }));
+
+        public void Add(FenceSearchResult result)
+        {
+            var key = (result.Score, result.PrimaryText.Length, result.PrimaryText, _sequence++);
+            if (_heap.Count < limit) _heap.Enqueue(result, key);
+            else _heap.EnqueueDequeue(result, key);
+        }
+
+        public IReadOnlyList<FenceSearchResult> ToList()
+        {
+            var results = new List<FenceSearchResult>(_heap.Count);
+            while (_heap.TryDequeue(out var item, out _)) results.Add(item);
+            results.Reverse();
+            return results;
+        }
+    }
 
     private readonly record struct FencePathKey(string FenceId, string TargetPath);
 
@@ -99,7 +127,12 @@ public static class FenceSearchService
         Func<FenceData, IReadOnlyList<FenceItem>>? underlyingLoader = null)
     {
         var cache = new ConcurrentDictionary<string, Lazy<IReadOnlyList<FenceItem>>>(StringComparer.OrdinalIgnoreCase);
-        Func<FenceData, IReadOnlyList<FenceItem>> loader = underlyingLoader ?? LoadPortalItemsSafe;
+        Func<FenceData, IReadOnlyList<FenceItem>> loader = underlyingLoader ?? (fence =>
+            EnumeratePortalFiles(fence, CancellationToken.None).Select(file => new FenceItem
+            {
+                Id = file.TargetPath, DisplayName = file.DisplayName, TargetPath = file.TargetPath,
+                IsDirectory = file.IsDirectory
+            }).ToList());
 
         return fence =>
         {
@@ -121,18 +154,40 @@ public static class FenceSearchService
         IEnumerable<FenceData> fences,
         string? query,
         int maxResults = DefaultMaxResults,
-        Func<FenceData, IReadOnlyList<FenceItem>>? portalItemLoader = null)
+        Func<FenceData, IReadOnlyList<FenceItem>>? portalItemLoader = null) =>
+        Search(fences, query, maxResults, portalItemLoader, CancellationToken.None);
+
+    public static IReadOnlyList<FenceSearchResult> Search(
+        IEnumerable<FenceData> fences, string? query, int maxResults,
+        Func<FenceData, IReadOnlyList<FenceItem>>? portalItemLoader, CancellationToken token) =>
+        SearchCore(fences, query, maxResults, portalItemLoader, null, token);
+
+    public sealed class SearchSession
     {
+        private readonly ConcurrentDictionary<string, List<PortalFile>> _index = new(StringComparer.OrdinalIgnoreCase);
+
+        public IReadOnlyList<FenceSearchResult> Search(IEnumerable<FenceData> fences, string? query,
+            int maxResults, CancellationToken token) =>
+            SearchCore(fences, query, maxResults, null, _index, token);
+    }
+
+    private static IReadOnlyList<FenceSearchResult> SearchCore(
+        IEnumerable<FenceData> fences, string? query, int maxResults,
+        Func<FenceData, IReadOnlyList<FenceItem>>? portalItemLoader,
+        ConcurrentDictionary<string, List<PortalFile>>? index, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         if (maxResults <= 0)
             return [];
 
         string[] tokens = Tokenize(query);
         bool hasQuery = tokens.Length > 0;
-        var results = new List<FenceSearchResult>();
+        var results = new RankedResults(maxResults);
         var seenPaths = new HashSet<FencePathKey>(FencePathKeyComparer.Instance);
 
         foreach (var fence in fences)
         {
+            token.ThrowIfCancellationRequested();
             if (fence == null) continue;
             int emptyOverviewCounter = 0;
             string fenceTitle = string.IsNullOrWhiteSpace(fence.Title) ? "未命名围栏" : fence.Title;
@@ -169,18 +224,22 @@ public static class FenceSearchService
                         hasQuery,
                         seenPaths,
                         results,
-                        ref emptyOverviewCounter);
+                        ref emptyOverviewCounter, token);
                     break;
 
                 case FenceKind.FolderPortal:
-                    IReadOnlyList<FenceItem> portalItems = portalItemLoader != null
-                        ? portalItemLoader(fence)
-                        : LoadPortalItemsSafe(fence);
-                    CollectFileItems(fence, fenceTitle, portalItems, tokens, hasQuery, "传送门", seenPaths, results, bonus: 15);
+                    IEnumerable<PortalFile> portalItems = portalItemLoader != null
+                        ? ConvertItems(portalItemLoader(fence))
+                        : hasQuery
+                            ? EnumeratePortalFiles(fence, token, index)
+                            : ConvertItems(FolderPortalService.ScanDirectory(fence.PortalPath, fence.SortMode,
+                                fence.SortDescending, fence.PortalShowHiddenFiles, token));
+                    CollectFileItems(fence, fenceTitle, portalItems, tokens, hasQuery, "传送门",
+                        portalItemLoader == null ? null : seenPaths, results, 15, token);
                     break;
 
                 case FenceKind.Memo:
-                    CollectMemoMatches(fence, fenceTitle, tokens, hasQuery, results);
+                    CollectMemoMatches(fence, fenceTitle, tokens, hasQuery, results, token);
                     break;
             }
         }
@@ -190,6 +249,7 @@ public static class FenceSearchService
             // 空查询时优先展示自定义常用项、未完成待办与围栏入口，避免面板空白
             foreach (var fence in fences)
             {
+                token.ThrowIfCancellationRequested();
                 if (fence == null) continue;
                 string fenceTitle = string.IsNullOrWhiteSpace(fence.Title) ? "未命名围栏" : fence.Title;
                 results.Add(new FenceSearchResult(
@@ -206,32 +266,38 @@ public static class FenceSearchService
             }
         }
 
-        return results
-            .OrderByDescending(r => r.Score)
-            .ThenBy(r => r.PrimaryText.Length)
-            .ThenBy(r => r.PrimaryText, StringComparer.CurrentCultureIgnoreCase)
-            .Take(maxResults)
-            .ToList();
+        token.ThrowIfCancellationRequested();
+        return results.ToList();
     }
 
-    private static IReadOnlyList<FenceItem> LoadPortalItemsSafe(FenceData fence)
+    private static IEnumerable<PortalFile> ConvertItems(IEnumerable<FenceItem> items) =>
+        items.Where(i => i != null).Select(i => new PortalFile(i.DisplayName, i.TargetPath, i.IsDirectory));
+
+    private static IEnumerable<PortalFile> EnumeratePortalFiles(FenceData fence, CancellationToken token,
+        ConcurrentDictionary<string, List<PortalFile>>? index = null)
     {
         if (string.IsNullOrWhiteSpace(fence.PortalPath))
-            return [];
+            yield break;
 
-        try
+        string key = $"{fence.PortalPath}|{fence.PortalShowHiddenFiles}";
+        if (index != null && index.TryGetValue(key, out var cached))
         {
-            var items = FolderPortalService.ScanDirectory(
-                fence.PortalPath,
-                fence.SortMode,
-                fence.SortDescending,
-                fence.PortalShowHiddenFiles);
-            return items.Count > MaxPortalItemsPerFence ? items.GetRange(0, MaxPortalItemsPerFence) : items;
+            foreach (var entry in cached) yield return entry;
+            yield break;
         }
-        catch
+
+        // 仅缓存完整的小目录；取消的扫描不发布，超大目录流式匹配而不截断。
+        List<PortalFile>? snapshot = index == null ? null : [];
+        foreach (var info in FolderPortalService.EnumerateEntries(fence.PortalPath, fence.PortalShowHiddenFiles, token))
         {
-            return [];
+            bool isDir = info is DirectoryInfo;
+            var file = new PortalFile(FolderPortalService.GetFriendlyDisplayName(info.Name, isDir), info.FullName, isDir);
+            if (snapshot?.Count >= 8192) snapshot = null;
+            snapshot?.Add(file);
+            yield return file;
         }
+        token.ThrowIfCancellationRequested();
+        if (snapshot != null) index?.TryAdd(key, snapshot);
     }
 
     private static void CollectCustomItemsRecursive(
@@ -243,8 +309,8 @@ public static class FenceSearchService
         string[] tokens,
         bool hasQuery,
         HashSet<FencePathKey> seenPaths,
-        List<FenceSearchResult> results,
-        ref int emptyOverviewCounter)
+        RankedResults results,
+        ref int emptyOverviewCounter, CancellationToken token)
     {
         string locationPrefix = groupTitles.Count == 0
             ? fenceTitle
@@ -252,6 +318,7 @@ public static class FenceSearchService
 
         for (int i = 0; i < items.Count; i++)
         {
+            token.ThrowIfCancellationRequested();
             var item = items[i];
             if (item == null) continue;
 
@@ -299,7 +366,7 @@ public static class FenceSearchService
                         hasQuery,
                         seenPaths,
                         results,
-                        ref emptyOverviewCounter);
+                        ref emptyOverviewCounter, token);
                 }
                 continue;
             }
@@ -359,28 +426,23 @@ public static class FenceSearchService
     private static void CollectFileItems(
         FenceData fence,
         string fenceTitle,
-        IReadOnlyList<FenceItem> items,
+        IEnumerable<PortalFile> items,
         string[] tokens,
         bool hasQuery,
         string badge,
-        HashSet<FencePathKey> seenPaths,
-        List<FenceSearchResult> results,
-        int bonus)
+        HashSet<FencePathKey>? seenPaths,
+        RankedResults results,
+        int bonus, CancellationToken token)
     {
-        for (int i = 0; i < items.Count; i++)
+        int i = -1;
+        foreach (var item in items)
         {
-            var item = items[i];
-            if (item == null || string.IsNullOrWhiteSpace(item.TargetPath))
+            token.ThrowIfCancellationRequested();
+            i++;
+            if (string.IsNullOrWhiteSpace(item.TargetPath))
                 continue;
 
-            if (!hasQuery)
-            {
-                // 空查询只取每个自定义围栏前几个高频条目，避免大量传送门文件淹没推荐列表
-                if (fence.Kind == FenceKind.FolderPortal && i >= 4)
-                    break;
-                if (i >= 8)
-                    break;
-            }
+            if (!hasQuery && i >= 4) break;
 
             string? fileName = null;
             string primary;
@@ -409,7 +471,7 @@ public static class FenceSearchService
                 score += bonus;
             }
 
-            if (!seenPaths.Add(new FencePathKey(fence.Id, item.TargetPath)))
+            if (seenPaths != null && !seenPaths.Add(new FencePathKey(fence.Id, item.TargetPath)))
                 continue;
 
             string secondary = $"{fenceTitle}  ·  {CompactPath(item.TargetPath)}";
@@ -432,7 +494,7 @@ public static class FenceSearchService
         string fenceTitle,
         string[] tokens,
         bool hasQuery,
-        List<FenceSearchResult> results)
+        RankedResults results, CancellationToken token)
     {
         if (fence.MemoMode == MemoMode.Checklist)
         {
@@ -440,6 +502,7 @@ public static class FenceSearchService
             int emptyAdded = 0;
             for (int i = 0; i < fence.MemoChecklist.Count; i++)
             {
+                token.ThrowIfCancellationRequested();
                 var todo = fence.MemoChecklist[i];
                 if (todo == null || string.IsNullOrWhiteSpace(todo.Text))
                     continue;
@@ -523,6 +586,7 @@ public static class FenceSearchService
         int bestLineScore = 0;
         foreach (string line in lines)
         {
+            token.ThrowIfCancellationRequested();
             int s = ScoreTokens(tokens, line, memoText, fenceTitle);
             if (s > bestLineScore)
             {

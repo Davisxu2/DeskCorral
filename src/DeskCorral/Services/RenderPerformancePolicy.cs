@@ -8,7 +8,9 @@ public enum PetRenderMode
     HighRefresh = 0,
     Awake20Fps = 1,
     Capped15Fps = 2,
-    PausedIdle = 3
+    PausedIdle = 3,
+    Awake12Fps = 4,
+    Sleep6Fps = 5
 }
 
 /// <summary>
@@ -24,8 +26,17 @@ public static class RenderPerformancePolicy
         if (performanceOrReducedMotion)
             return isActiveOrDragging ? PetRenderMode.Capped15Fps : PetRenderMode.PausedIdle;
         if (isActiveOrDragging) return PetRenderMode.HighRefresh;
-        return isSleeping ? PetRenderMode.Capped15Fps : PetRenderMode.Awake20Fps;
+        return isSleeping ? PetRenderMode.Sleep6Fps : PetRenderMode.Awake12Fps;
     }
+
+    public static TimeSpan PetTimerInterval(PetRenderMode mode) => mode switch
+    {
+        PetRenderMode.Awake12Fps => TimeSpan.FromSeconds(1.0 / 12),
+        PetRenderMode.Sleep6Fps => TimeSpan.FromSeconds(1.0 / 6),
+        PetRenderMode.Capped15Fps => TimeSpan.FromSeconds(1.0 / 15),
+        PetRenderMode.Awake20Fps => TimeSpan.FromSeconds(1.0 / 20),
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
+    };
 
     public const int DefaultFrameRate = 60;
     public const int MaxAdaptiveFrameRate = 480;

@@ -29,6 +29,7 @@ public sealed partial class FenceManager : IDisposable
     private readonly Dictionary<string, FenceWindow> _windows = new(StringComparer.Ordinal);
 
     private FileSystemWatcher? _desktopAutoRuleWatcher;
+    private CancellationTokenSource? _desktopWatchLifetime;
     private SettingsWindow? _settingsWindow;
     private QuickSearchWindow? _quickSearchWindow;
     private OnboardingWindow? _onboardingWindow;
@@ -86,6 +87,17 @@ public sealed partial class FenceManager : IDisposable
         _hotkeyService = new GlobalHotkeyService();
         _keyboardInputService = new GlobalKeyboardInputService();
         _trayService = new TrayIconService();
+        _storage.AutoSaveFailed += OnAutoSaveFailed;
+    }
+
+    private void OnAutoSaveFailed(Exception error)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed)
+                _trayService.ShowBalloon("自动保存失败",
+                    $"最近更改尚未写入，请检查磁盘空间和目录权限。下次修改时会再次保存。\n{error.Message}");
+        });
     }
 
     public void Start(bool openSettingsOnStart = false, bool createFenceAtCursorOnStart = false)
@@ -206,7 +218,8 @@ public sealed partial class FenceManager : IDisposable
         _trayService.AutoArrangeRequested += () =>
             Application.Current?.Dispatcher.BeginInvoke(AutoArrangeFences);
         _trayService.RunAutoRulesRequested += () =>
-            Application.Current?.Dispatcher.BeginInvoke(() => RunAutoRulesOnDesktop(showNotification: true));
+            Application.Current?.Dispatcher.BeginInvoke(new Action(async () =>
+                await RunAutoRulesOnDesktopAsync(showNotification: true)));
         _trayService.SaveLayoutSnapshotRequested += () =>
             Application.Current?.Dispatcher.BeginInvoke(() => PromptSaveLayoutSnapshot());
         _trayService.ApplyLayoutSnapshotRequested += id =>
@@ -663,310 +676,6 @@ public sealed partial class FenceManager : IDisposable
         }
     }
 
-    private void InitializeDisplayTopologyOnStartup()
-    {
-        var monitors = Win32Interop.GetAllMonitorWorkAreasDip();
-        _currentDisplaySignature = DisplayTopologyHelper.BuildSignature(monitors);
-
-        bool changed = false;
-        if (Settings.AutoAdaptDisplayChanges &&
-            Settings.DisplayLayouts.TryGetValue(_currentDisplaySignature, out var savedLayout) &&
-            savedLayout.Count > 0)
-        {
-            var updated = DisplayTopologyHelper.ApplySnapshots(Settings.Fences, savedLayout, monitors);
-            changed = updated.Count > 0;
-        }
-
-        // 启动越界兜底：防止上次在副屏关闭后，本次单屏启动导致围栏遗留在不可见坐标
-        foreach (var fence in Settings.Fences)
-        {
-            var before = new Rect(fence.Left, fence.Top, fence.Width, fence.Height);
-            var clamped = DisplayTopologyHelper.ClampBoundsToMonitors(before, monitors);
-            if (Math.Abs(clamped.Left - before.Left) > 0.5 ||
-                Math.Abs(clamped.Top - before.Top) > 0.5 ||
-                Math.Abs(clamped.Width - before.Width) > 0.5 ||
-                Math.Abs(clamped.Height - before.Height) > 0.5)
-            {
-                fence.Left = clamped.Left;
-                fence.Top = clamped.Top;
-                fence.Width = clamped.Width;
-                fence.Height = clamped.Height;
-                changed = true;
-            }
-        }
-
-        if (Settings.AutoAdaptDisplayChanges && !Settings.DisplayLayouts.ContainsKey(_currentDisplaySignature))
-        {
-            Settings.DisplayLayouts[_currentDisplaySignature] = DisplayTopologyHelper.CaptureSnapshots(Settings.Fences);
-            changed = true;
-        }
-
-        if (changed)
-        {
-            _storage.ScheduleSave(Settings);
-        }
-    }
-
-    private void SubscribeDisplayEvents()
-    {
-        if (_displayEventsSubscribed) return;
-        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
-        _displayEventsSubscribed = true;
-    }
-
-    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
-    {
-        if (_disposed) return;
-        Application.Current?.Dispatcher.BeginInvoke(() =>
-        {
-            if (_disposed) return;
-            if (_displayChangeDebounceTimer == null)
-            {
-                _displayChangeDebounceTimer = new DispatcherTimer
-                {
-                    Interval = TimeSpan.FromMilliseconds(450)
-                };
-                _displayChangeDebounceTimer.Tick += OnDisplayChangeDebounceTick;
-            }
-            _displayChangeDebounceTimer.Stop();
-            _displayChangeDebounceTimer.Start();
-        });
-    }
-
-    private void OnDisplayChangeDebounceTick(object? sender, EventArgs e)
-    {
-        _displayChangeDebounceTimer?.Stop();
-        if (_disposed) return;
-
-        foreach (var window in _windows.Values)
-        {
-            window.InvalidateDisplayPerformanceCache();
-        }
-
-        // 远程桌面接入/断开会触发显示变化：重新评估性能模式
-        RefreshPerformanceMode();
-        HandleDisplayTopologyChanged();
-    }
-
-    private void HandleDisplayTopologyChanged()
-    {
-        var monitors = Win32Interop.GetAllMonitorWorkAreasDip();
-        string newSig = DisplayTopologyHelper.BuildSignature(monitors);
-        string oldSig = _currentDisplaySignature;
-
-        // 无论是否开启自适应都要跟上实际拓扑，否则 IsDisplayTransitionPending 会一直为 true
-        _currentDisplaySignature = newSig;
-
-        if (Settings.AutoAdaptDisplayChanges &&
-            !string.Equals(newSig, oldSig, StringComparison.Ordinal))
-        {
-            // 旧拓扑沿用切换前最后一次稳定记录的布局，不再采样此刻已被系统挤压过的坐标
-            CancelAutoArrangeAnimation();
-            var changedIds = DisplayLayoutCoordinator.ApplyTopologyChange(
-                Settings.DisplayLayouts, oldSig, newSig, monitors, Settings.Fences);
-
-            foreach (var fence in Settings.Fences)
-            {
-                // 系统可能已直接改动窗口实际尺寸，即使数据未变也重新下发一次坐标
-                if (_windows.TryGetValue(fence.Id, out var win))
-                {
-                    win.ApplySnapshotBounds(
-                        new Rect(fence.Left, fence.Top, fence.Width, fence.Height),
-                        fence.IsRolledUp);
-                }
-            }
-
-            SyncEdgeDockFullscreenTimer();
-            _storage.ScheduleSave(Settings);
-            if (changedIds.Count > 0)
-            {
-                FencesCollectionChanged?.Invoke();
-            }
-            return;
-        }
-
-        // 即使拓扑签名相同（如任务栏高度或缩放调整），仍执行屏外安全兜底
-        ClampAllFencesToVisibleMonitors(showNotification: false);
-    }
-
-    private int ApplyBoundsSnapshotsInternal(IReadOnlyList<FenceBoundsSnapshot> snapshots, IReadOnlyList<Rect> monitors)
-    {
-        CancelAutoArrangeAnimation();
-        var updatedIds = DisplayTopologyHelper.ApplySnapshots(Settings.Fences, snapshots, monitors);
-        foreach (string id in updatedIds)
-        {
-            if (_windows.TryGetValue(id, out var win))
-            {
-                win.ApplySnapshotBounds(
-                    new Rect(win.Data.Left, win.Data.Top, win.Data.Width, win.Data.Height),
-                    win.Data.IsRolledUp);
-            }
-        }
-        SyncEdgeDockFullscreenTimer();
-        return updatedIds.Count;
-    }
-
-    /// <summary>
-    /// 将所有越界或漂移到断开副屏的围栏一键拉回当前可见显示器工作区。
-    /// </summary>
-    public int ClampAllFencesToVisibleMonitors(bool showNotification = false)
-    {
-        var monitors = Win32Interop.GetAllMonitorWorkAreasDip();
-        int movedCount = 0;
-
-        foreach (var fence in Settings.Fences)
-        {
-            var before = new Rect(fence.Left, fence.Top, fence.Width, fence.Height);
-            var clamped = DisplayTopologyHelper.ClampBoundsToMonitors(before, monitors);
-            if (Math.Abs(clamped.Left - before.Left) > 0.5 ||
-                Math.Abs(clamped.Top - before.Top) > 0.5 ||
-                Math.Abs(clamped.Width - before.Width) > 0.5 ||
-                Math.Abs(clamped.Height - before.Height) > 0.5)
-            {
-                fence.Left = clamped.Left;
-                fence.Top = clamped.Top;
-                fence.Width = clamped.Width;
-                fence.Height = clamped.Height;
-                if (_windows.TryGetValue(fence.Id, out var win))
-                {
-                    win.ApplySnapshotBounds(clamped, fence.IsRolledUp);
-                }
-                movedCount++;
-            }
-        }
-
-        if (movedCount > 0)
-        {
-            SaveLayout();
-            FencesCollectionChanged?.Invoke();
-        }
-
-        if (showNotification)
-        {
-            string msg = movedCount > 0
-                ? $"已将 {movedCount} 个屏幕外围栏安全拉回当前可见显示器。"
-                : "所有围栏均位于当前可见显示器范围内。";
-            _trayService.ShowBalloon("屏幕边界校准完成", msg);
-        }
-
-        return movedCount;
-    }
-
-    public void PromptSaveLayoutSnapshot(Window? owner = null)
-    {
-        string defaultName = $"布局方案 {Settings.LayoutSnapshots.Count + 1}";
-        var dlg = new InputDialog("保存布局快照", "请输入布局方案名称（如：办公双屏 / 笔记本单屏）：", defaultName, owner);
-        if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.InputText))
-        {
-            SaveLayoutSnapshot(dlg.InputText.Trim());
-        }
-    }
-
-    public LayoutSnapshot SaveLayoutSnapshot(string name)
-    {
-        string trimmed = string.IsNullOrWhiteSpace(name)
-            ? $"布局方案 {Settings.LayoutSnapshots.Count + 1}"
-            : name.Trim();
-
-        var monitors = Win32Interop.GetAllMonitorWorkAreasDip();
-        string sig = DisplayTopologyHelper.BuildSignature(monitors);
-        var bounds = DisplayTopologyHelper.CaptureSnapshots(Settings.Fences);
-
-        var existing = Settings.LayoutSnapshots.FirstOrDefault(s =>
-            string.Equals(s.Name, trimmed, StringComparison.OrdinalIgnoreCase));
-
-        LayoutSnapshot snapshot;
-        if (existing != null)
-        {
-            existing.DisplaySignature = sig;
-            existing.CreatedAtUtc = DateTime.UtcNow;
-            existing.Fences = bounds;
-            snapshot = existing;
-        }
-        else
-        {
-            snapshot = new LayoutSnapshot
-            {
-                Name = trimmed,
-                DisplaySignature = sig,
-                CreatedAtUtc = DateTime.UtcNow,
-                Fences = bounds
-            };
-            Settings.LayoutSnapshots.Insert(0, snapshot);
-            if (Settings.LayoutSnapshots.Count > MaxNamedLayoutSnapshots)
-            {
-                Settings.LayoutSnapshots.RemoveRange(
-                    MaxNamedLayoutSnapshots,
-                    Settings.LayoutSnapshots.Count - MaxNamedLayoutSnapshots);
-            }
-        }
-
-        SaveLayout();
-        SyncTrayLayoutSnapshots();
-        LayoutSnapshotsChanged?.Invoke();
-        return snapshot;
-    }
-
-    public bool ApplyLayoutSnapshot(string snapshotId)
-    {
-        var snapshot = Settings.LayoutSnapshots.FirstOrDefault(s =>
-            string.Equals(s.Id, snapshotId, StringComparison.Ordinal));
-        if (snapshot == null)
-            return false;
-
-        if (Settings.AreFencesHidden)
-        {
-            ToggleQuickHide();
-        }
-
-        var monitors = Win32Interop.GetAllMonitorWorkAreasDip();
-        ApplyBoundsSnapshotsInternal(snapshot.Fences, monitors);
-        SaveLayout();
-        FencesCollectionChanged?.Invoke();
-        return true;
-    }
-
-    public bool DeleteLayoutSnapshot(string snapshotId)
-    {
-        int removed = Settings.LayoutSnapshots.RemoveAll(s =>
-            string.Equals(s.Id, snapshotId, StringComparison.Ordinal));
-        if (removed == 0)
-            return false;
-
-        SaveLayout();
-        SyncTrayLayoutSnapshots();
-        LayoutSnapshotsChanged?.Invoke();
-        return true;
-    }
-
-    private void SyncTrayLayoutSnapshots()
-    {
-        var items = Settings.LayoutSnapshots
-            .Select(s => (s.Id, s.Name))
-            .ToList();
-        _trayService.UpdateLayoutSnapshots(items);
-    }
-
-    private void RecordCurrentDisplayLayout()
-    {
-        if (!Settings.AutoAdaptDisplayChanges || _windows.Count == 0 || string.IsNullOrWhiteSpace(_currentDisplaySignature))
-            return;
-
-        // 分辨率切换的防抖窗口内（实际拓扑已变、尚未处理）不记录，避免被动挤压污染旧拓扑布局
-        string liveSig = DisplayTopologyHelper.BuildSignature(Win32Interop.GetAllMonitorWorkAreasDip());
-        DisplayLayoutCoordinator.TryRecordStableLayout(
-            Settings.DisplayLayouts, _currentDisplaySignature, liveSig, Settings.Fences);
-    }
-
-    /// <summary>
-    /// 显示拓扑已变化但尚未完成自适应处理（DisplaySettingsChanged 防抖期间）。
-    /// 期间由系统引起的窗口尺寸变化属于被动变化，不应回写围栏数据。
-    /// </summary>
-    public bool IsDisplayTransitionPending =>
-        DisplayLayoutCoordinator.IsTransitionPending(
-            _currentDisplaySignature,
-            DisplayTopologyHelper.BuildSignature(Win32Interop.GetAllMonitorWorkAreasDip()));
-
     public void ToggleHideNativeDesktopIcons()
     {
         Settings.HideNativeDesktopIconsWhileRunning = !Settings.HideNativeDesktopIconsWhileRunning;
@@ -1127,662 +836,6 @@ public sealed partial class FenceManager : IDisposable
         }
     }
 
-    public IEnumerable<Rect> GetOtherFenceRects(string excludeFenceId)
-    {
-        foreach (var (id, window) in _windows)
-        {
-            if (id == excludeFenceId || !window.IsVisible || window.IsEdgeDocked) continue;
-            yield return new Rect(window.Left, window.Top, window.ActualWidth, window.ActualHeight);
-        }
-    }
-
-    private sealed class AutoArrangeTrack
-    {
-        public required FenceWindow Window { get; init; }
-        public required Rect Start { get; init; }
-        public required Rect Target { get; init; }
-        public required double TargetExpandedHeight { get; init; }
-        public required double DelayMs { get; init; }
-        public bool Finished { get; set; }
-        public bool HasLastOp { get; set; }
-        public Win32Interop.WindowBoundsOp LastOp { get; set; }
-    }
-
-    private void CancelAutoArrangeAnimation()
-    {
-        if (_autoArrangeRenderHandler != null)
-        {
-            CompositionTarget.Rendering -= _autoArrangeRenderHandler;
-            _autoArrangeRenderHandler = null;
-            foreach (var win in _windows.Values)
-            {
-                win.SetFastBackdropDuringMotion(false);
-            }
-        }
-    }
-
-    /// <summary>
-    /// 一键将当前所有围栏整齐排布在桌面工作区网格中：
-    /// 单一 VSync (CompositionTarget.Rendering) 驱动 + BeginDeferWindowPos 整批原子提交，60/120/144Hz 满帧丝滑。
-    /// </summary>
-    public void AutoArrangeFences()
-    {
-        if (_windows.Count == 0) return;
-
-        CancelAutoArrangeAnimation();
-
-        var specs = _windows.Values
-            .Where(w => !w.IsEdgeDocked)
-            .Select(w => new FenceLayoutEngine.TileFenceSpec(w.Data.Id, w.GetCurrentEffectiveBounds(), w.Data.IsRolledUp))
-            .ToList();
-        if (specs.Count == 0) return;
-
-        var workArea = SystemParameters.WorkArea;
-        int gap = Math.Clamp(Settings.LayoutGap, 4, 32);
-        var layout = FenceLayoutEngine.ComputeAutoTileLayout(specs, workArea, outerMargin: 18, gap: gap);
-
-        if (Settings.AreFencesHidden)
-        {
-            ToggleQuickHide();
-        }
-
-        var tracks = new List<AutoArrangeTrack>(layout.Count);
-        int idx = 0;
-        foreach (var (id, bounds) in layout)
-        {
-            if (!_windows.TryGetValue(id, out var win)) continue;
-            win.CancelActiveGeometryAnimations();
-
-            double targetLeft = Math.Round(bounds.Left);
-            double targetTop = Math.Round(bounds.Top);
-            double targetW = Math.Max(FenceLayoutEngine.DefaultMinWidth, Math.Round(bounds.Width));
-            double targetExpandedH = Math.Max(FenceLayoutEngine.DefaultMinHeight, Math.Round(bounds.Height));
-            double targetH = win.Data.IsRolledUp ? 36.0 : targetExpandedH;
-
-            tracks.Add(new AutoArrangeTrack
-            {
-                Window = win,
-                Start = win.GetCurrentEffectiveBounds(),
-                Target = new Rect(targetLeft, targetTop, targetW, targetH),
-                TargetExpandedHeight = targetExpandedH,
-                DelayMs = idx++ * 36.0
-            });
-        }
-
-        if (tracks.Count == 0) return;
-
-        foreach (var tr in tracks)
-        {
-            tr.Window.SetFastBackdropDuringMotion(true);
-        }
-
-        const double durationMs = 340.0;
-        var sw = Stopwatch.StartNew();
-        TimeSpan lastRenderTime = TimeSpan.MinValue;
-        var batchOps = new List<Win32Interop.WindowBoundsOp>(tracks.Count);
-        var activeFrameWindows = new List<(FenceWindow Window, Rect Rect, bool Persist)>(tracks.Count);
-
-        EventHandler? handler = null;
-        handler = (_, args) =>
-        {
-            if (_disposed)
-            {
-                CancelAutoArrangeAnimation();
-                return;
-            }
-
-            if (args is RenderingEventArgs rea)
-            {
-                if (rea.RenderingTime == lastRenderTime) return;
-                lastRenderTime = rea.RenderingTime;
-            }
-
-            double nowMs = sw.Elapsed.TotalMilliseconds;
-            batchOps.Clear();
-            activeFrameWindows.Clear();
-            bool allFinished = true;
-
-            foreach (var tr in tracks)
-            {
-                if (tr.Finished) continue;
-
-                double elapsed = nowMs - tr.DelayMs;
-                if (elapsed < 0)
-                {
-                    allFinished = false;
-                    continue;
-                }
-
-                double t = Math.Min(1.0, elapsed / durationMs);
-                double ease = FenceWindow.EaseOutSoftBack(t);
-                bool done = t >= 1.0;
-
-                Rect stepRect = done
-                    ? tr.Target
-                    : new Rect(
-                        tr.Start.Left + (tr.Target.Left - tr.Start.Left) * ease,
-                        tr.Start.Top + (tr.Target.Top - tr.Start.Top) * ease,
-                        Math.Max(FenceLayoutEngine.DefaultMinWidth, tr.Start.Width + (tr.Target.Width - tr.Start.Width) * ease),
-                        Math.Max(36.0, tr.Start.Height + (tr.Target.Height - tr.Start.Height) * ease));
-
-                if (tr.Window.NativeHandle != IntPtr.Zero)
-                {
-                    var op = tr.Window.ComputeDeviceBoundsOp(stepRect);
-                    bool changed = !tr.HasLastOp ||
-                                   done ||
-                                   op.X != tr.LastOp.X ||
-                                   op.Y != tr.LastOp.Y ||
-                                   op.Width != tr.LastOp.Width ||
-                                   op.Height != tr.LastOp.Height;
-                    if (changed)
-                    {
-                        tr.HasLastOp = true;
-                        tr.LastOp = op;
-                        tr.Window.BeginExternalBoundsUpdate();
-                        batchOps.Add(op);
-                        activeFrameWindows.Add((tr.Window, done ? new Rect(tr.Target.Left, tr.Target.Top, tr.Target.Width, tr.TargetExpandedHeight) : stepRect, done));
-                    }
-                }
-                else
-                {
-                    tr.Window.ApplyProgrammaticBounds(stepRect);
-                }
-
-                if (done)
-                {
-                    tr.Finished = true;
-                }
-                else
-                {
-                    allFinished = false;
-                }
-            }
-
-            if (batchOps.Count > 0)
-            {
-                Win32Interop.ApplyWindowBoundsBatch(CollectionsMarshal.AsSpan(batchOps));
-                foreach (var (win, rect, persist) in activeFrameWindows)
-                {
-                    win.EndExternalBoundsUpdate(rect, persistToData: persist);
-                    if (persist)
-                    {
-                        win.PlaySnapSettleBounce();
-                    }
-                }
-            }
-
-            if (allFinished)
-            {
-                CancelAutoArrangeAnimation();
-                SaveLayout();
-                FencesCollectionChanged?.Invoke();
-            }
-        };
-
-        _autoArrangeRenderHandler = handler;
-        CompositionTarget.Rendering += handler;
-    }
-
-    private AlignmentGuideOverlayWindow EnsureGuideOverlay()
-    {
-        _guideOverlay ??= new AlignmentGuideOverlayWindow();
-        return _guideOverlay;
-    }
-
-    public void HideAlignmentGuides()
-    {
-        _guideOverlay?.HideGuides();
-    }
-
-    /// <summary>
-    /// 拍摄拖动会话开始时其他静止围栏的参考矩形快照，避免 120Hz 拖动期每帧重复 GetWindowRect 与 List 分配。
-    /// </summary>
-    public List<Rect> CaptureOtherFenceRectsInReferenceDip(string excludeFenceId, double refScale)
-    {
-        double invScale = refScale > 0 ? 1.0 / refScale : 1.0;
-        var list = new List<Rect>(Math.Max(0, _windows.Count - 1));
-        foreach (var rect in GetOtherFenceRectsInReferenceDip(excludeFenceId, invScale))
-        {
-            list.Add(rect);
-        }
-        return list;
-    }
-
-    /// <summary>
-    /// 实时拖动磁吸对齐（物理像素统一换算至单一参考 DPI，彻底消除多屏混合 DPI 拖动跳变与参考线偏移）。
-    /// </summary>
-    public SnapGeometryHelper.SnapMoveResult ResolveLiveDragPhysical(
-        string movingFenceId,
-        Rect rawRectRefDip,
-        double refScale,
-        Win32Interop.RECT virtualScreenPx,
-        bool applyGridFallback,
-        IReadOnlyList<Rect>? cachedOthersRefDip = null,
-        Win32Interop.RECT? preferredMonitorPx = null)
-    {
-        double invScale = refScale > 0 ? 1.0 / refScale : 1.0;
-        var others = cachedOthersRefDip ?? CaptureOtherFenceRectsInReferenceDip(movingFenceId, refScale);
-        var virtualWorkArea = new Rect(
-            virtualScreenPx.Left * invScale,
-            virtualScreenPx.Top * invScale,
-            Math.Max(1, virtualScreenPx.Right - virtualScreenPx.Left) * invScale,
-            Math.Max(1, virtualScreenPx.Bottom - virtualScreenPx.Top) * invScale);
-
-        int gap = Math.Clamp(Settings.LayoutGap, 4, 32);
-        var result = SnapGeometryHelper.SnapMoveWithGuides(
-            rawRectRefDip,
-            others,
-            virtualWorkArea,
-            Settings.EnableSnapToGrid,
-            Settings.GridSize,
-            gap: gap,
-            applyGridFallback: applyGridFallback);
-
-        if (!applyGridFallback && Settings.EnableSnapToGrid && result.Guides.Count > 0)
-        {
-            EnsureGuideOverlay().ShowGuidesScaled(result.Guides, refScale, virtualScreenPx, preferredMonitorPx);
-        }
-        else
-        {
-            HideAlignmentGuides();
-        }
-
-        return result;
-    }
-
-    private IEnumerable<Rect> GetOtherFenceRectsInReferenceDip(string excludeFenceId, double invRefScale)
-    {
-        foreach (var (id, window) in _windows)
-        {
-            if (id == excludeFenceId || !window.IsVisible || window.IsEdgeDocked) continue;
-            if (window.NativeHandle != IntPtr.Zero && Win32Interop.GetWindowRect(window.NativeHandle, out var px))
-            {
-                yield return new Rect(
-                    px.Left * invRefScale,
-                    px.Top * invRefScale,
-                    Math.Max(1, px.Right - px.Left) * invRefScale,
-                    Math.Max(1, px.Bottom - px.Top) * invRefScale);
-            }
-            else
-            {
-                yield return new Rect(window.Left, window.Top, window.ActualWidth, window.ActualHeight);
-            }
-        }
-    }
-
-    /// <summary>
-    /// 缩放会话开始（WM_ENTERSIZEMOVE）：拍摄所有围栏的初始几何快照与显示参数，保证全程可逆、零累计漂移、零逐帧堆分配。
-    /// </summary>
-    public void BeginResizeSession(string resizedFenceId)
-    {
-        CancelAutoArrangeAnimation();
-        StopResizeFlushLoop();
-        var snapshot = new Dictionary<string, Rect>(StringComparer.Ordinal);
-        var rolledUp = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var (id, win) in _windows)
-        {
-            if (!win.IsVisible || win.IsEdgeDocked) continue;
-            if (id != resizedFenceId && (win.Data.IsLocked || Settings.LockAllFences)) continue;
-
-            snapshot[id] = win.GetCurrentEffectiveBounds();
-            if (win.Data.IsRolledUp)
-            {
-                rolledUp.Add(id);
-            }
-            if (id != resizedFenceId && Settings.EnableCooperativeResize)
-            {
-                win.SetFastBackdropDuringMotion(true);
-            }
-        }
-
-        _resizeSnapshot = snapshot;
-        _resizeRolledUpIds = rolledUp;
-        _resizeEdgesBrokenFree = SnapGeometryHelper.ResizeEdges.None;
-        _resizePendingNeighborBounds.Clear();
-        _resizePendingGuides.Clear();
-        _resizeHasPendingCommit = false;
-        _resizePendingGuidesDirty = false;
-        _resizeLastCommitTicks = 0;
-
-        IntPtr targetHwnd = _windows.TryGetValue(resizedFenceId, out var resizedWin) ? resizedWin.NativeHandle : IntPtr.Zero;
-        int displayHz = Win32Interop.GetDisplayRefreshRateHz(targetHwnd);
-        _resizeMinCommitIntervalMs = RenderPerformancePolicy.ComputeMinFrameIntervalMs(displayHz);
-        _resizeVirtualScreenPx = Win32Interop.GetVirtualScreenPhysicalRect();
-        _resizeMonitorPx = Win32Interop.GetMonitorPhysicalRect(targetHwnd);
-        _resizeRefScale = resizedWin != null
-            ? VisualTreeHelper.GetDpi(resizedWin).DpiScaleX
-            : Win32Interop.GetPrimaryDpiScale();
-        if (_resizeRefScale <= 0) _resizeRefScale = 1.0;
-
-        if (snapshot.TryGetValue(resizedFenceId, out var initSelf))
-        {
-            _resizeWorkArea = GetWorkAreaForRect(initSelf);
-        }
-        else
-        {
-            _resizeWorkArea = SystemParameters.WorkArea;
-        }
-
-        StartResizeFlushLoop();
-    }
-
-    private void StartResizeFlushLoop()
-    {
-        StopResizeFlushLoop();
-        _resizeLastFlushRenderTime = TimeSpan.MinValue;
-        _resizeFlushRenderHandler = OnResizeFlushRendering;
-        CompositionTarget.Rendering += _resizeFlushRenderHandler;
-    }
-
-    private void StopResizeFlushLoop()
-    {
-        if (_resizeFlushRenderHandler != null)
-        {
-            CompositionTarget.Rendering -= _resizeFlushRenderHandler;
-            _resizeFlushRenderHandler = null;
-        }
-        _resizeLastFlushRenderTime = TimeSpan.MinValue;
-    }
-
-    private void OnResizeFlushRendering(object? sender, EventArgs e)
-    {
-        if (!_resizeHasPendingCommit || _disposed) return;
-
-        if (e is RenderingEventArgs rea)
-        {
-            if (rea.RenderingTime == _resizeLastFlushRenderTime) return;
-            _resizeLastFlushRenderTime = rea.RenderingTime;
-        }
-
-        FlushPendingResizeCommit(Stopwatch.GetTimestamp(), updateGuides: true);
-    }
-
-    private void FlushPendingResizeCommit(long nowTicks, bool updateGuides)
-    {
-        _resizeLastCommitTicks = nowTicks;
-        _resizeHasPendingCommit = false;
-
-        if (_resizePendingNeighborBounds.Count > 0)
-        {
-            _resizeBatchOps.Clear();
-            _resizeUpdatedNeighbors.Clear();
-
-            foreach (var (id, targetBounds) in _resizePendingNeighborBounds)
-            {
-                if (!_windows.TryGetValue(id, out var win)) continue;
-                var cur = win.GetCurrentEffectiveBounds();
-                if (Math.Abs(cur.Left - targetBounds.Left) <= 0.5 &&
-                    Math.Abs(cur.Top - targetBounds.Top) <= 0.5 &&
-                    Math.Abs(cur.Width - targetBounds.Width) <= 0.5 &&
-                    Math.Abs(cur.Height - targetBounds.Height) <= 0.5)
-                {
-                    continue;
-                }
-
-                double l = Math.Round(targetBounds.Left);
-                double t = Math.Round(targetBounds.Top);
-                double w = Math.Max(FenceLayoutEngine.DefaultMinWidth, Math.Round(targetBounds.Width));
-                double expandedH = Math.Max(FenceLayoutEngine.DefaultMinHeight, Math.Round(targetBounds.Height));
-                double actualH = win.Data.IsRolledUp ? 36.0 : expandedH;
-
-                if (win.NativeHandle != IntPtr.Zero)
-                {
-                    win.BeginExternalBoundsUpdate();
-                    _resizeBatchOps.Add(win.ComputeDeviceBoundsOp(new Rect(l, t, w, actualH)));
-                    _resizeUpdatedNeighbors.Add((win, new Rect(l, t, w, expandedH)));
-                }
-                else
-                {
-                    win.ApplyProgrammaticBounds(targetBounds);
-                }
-            }
-
-            _resizePendingNeighborBounds.Clear();
-
-            if (_resizeBatchOps.Count > 0)
-            {
-                Win32Interop.ApplyWindowBoundsBatch(CollectionsMarshal.AsSpan(_resizeBatchOps));
-                for (int i = 0; i < _resizeUpdatedNeighbors.Count; i++)
-                {
-                    var (win, b) = _resizeUpdatedNeighbors[i];
-                    win.EndExternalBoundsUpdate(b, persistToData: true);
-                }
-            }
-        }
-
-        if (updateGuides && _resizePendingGuidesDirty)
-        {
-            _resizePendingGuidesDirty = false;
-            if (Settings.EnableSnapToGrid && _resizePendingGuides.Count > 0)
-            {
-                EnsureGuideOverlay().ShowGuidesScaled(_resizePendingGuides, _resizeRefScale, _resizeVirtualScreenPx, _resizeMonitorPx);
-            }
-            else
-            {
-                HideAlignmentGuides();
-            }
-        }
-    }
-
-    /// <summary>
-    /// 缩放会话中逐帧求解（WM_SIZING）：
-    /// 1) 同步返回主拖动围栏的精确磁吸与限位矩形，保证鼠标跟手零延迟；
-    /// 2) 复用预分配缓冲并将相邻围栏 BeginDeferWindowPos 批提交与参考线更新严格按显示器 Hz 节流 + VSync 尾帧冲刷，
-    ///    防止 500–1000Hz 高回报率鼠标超额轰炸 DWM 导致掉帧。
-    /// </summary>
-    public Rect ResolveLiveResize(string resizedFenceId, SnapGeometryHelper.ResizeEdges activeEdges, Rect rawRect)
-    {
-        if (_resizeSnapshot == null || !_resizeSnapshot.ContainsKey(resizedFenceId))
-        {
-            BeginResizeSession(resizedFenceId);
-        }
-
-        var snapshot = _resizeSnapshot!;
-        var initSelf = snapshot[resizedFenceId];
-        int gap = Math.Clamp(Settings.LayoutGap, 4, 32);
-
-        // 记录哪些拖动边已经脱离起始位置 > 吸附阈值（脱离后再拖回来才会柔和磁吸，起步不卡手）
-        const double breakFreeDist = SnapGeometryHelper.LiveSnapThreshold + 2.0;
-        if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Right) && Math.Abs(rawRect.Right - initSelf.Right) > breakFreeDist)
-            _resizeEdgesBrokenFree |= SnapGeometryHelper.ResizeEdges.Right;
-        if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Left) && Math.Abs(rawRect.Left - initSelf.Left) > breakFreeDist)
-            _resizeEdgesBrokenFree |= SnapGeometryHelper.ResizeEdges.Left;
-        if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Bottom) && Math.Abs(rawRect.Bottom - initSelf.Bottom) > breakFreeDist)
-            _resizeEdgesBrokenFree |= SnapGeometryHelper.ResizeEdges.Bottom;
-        if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Top) && Math.Abs(rawRect.Top - initSelf.Top) > breakFreeDist)
-            _resizeEdgesBrokenFree |= SnapGeometryHelper.ResizeEdges.Top;
-
-        // 1) 对齐磁吸候选：复用缓冲，零逐帧列表分配
-        _resizeAlignTargets.Clear();
-        foreach (var (id, rect) in snapshot)
-        {
-            if (id == resizedFenceId) continue;
-            if (Settings.EnableCooperativeResize && IsCoupledAlongActiveEdges(initSelf, rawRect, rect, activeEdges))
-                continue;
-            _resizeAlignTargets.Add(rect);
-        }
-
-        Rect candidateRect = rawRect;
-        if (Settings.EnableSnapToGrid && _resizeAlignTargets.Count > 0)
-        {
-            var snapRes = SnapGeometryHelper.SnapResizeWithGuides(
-                rawRect, activeEdges, _resizeAlignTargets, enableSnap: true, gap: gap);
-            double cLeft = snapRes.Bounds.Left;
-            double cRight = snapRes.Bounds.Right;
-            double cTop = snapRes.Bounds.Top;
-            double cBottom = snapRes.Bounds.Bottom;
-
-            // 起步阶段如果某条边被磁吸拉回起始原位，则放行原始拖动位置，彻底消除起步粘滞感
-            if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Right) &&
-                !_resizeEdgesBrokenFree.HasFlag(SnapGeometryHelper.ResizeEdges.Right) &&
-                Math.Abs(cRight - initSelf.Right) <= 1.5)
-                cRight = rawRect.Right;
-
-            if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Left) &&
-                !_resizeEdgesBrokenFree.HasFlag(SnapGeometryHelper.ResizeEdges.Left) &&
-                Math.Abs(cLeft - initSelf.Left) <= 1.5)
-                cLeft = rawRect.Left;
-
-            if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Bottom) &&
-                !_resizeEdgesBrokenFree.HasFlag(SnapGeometryHelper.ResizeEdges.Bottom) &&
-                Math.Abs(cBottom - initSelf.Bottom) <= 1.5)
-                cBottom = rawRect.Bottom;
-
-            if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Top) &&
-                !_resizeEdgesBrokenFree.HasFlag(SnapGeometryHelper.ResizeEdges.Top) &&
-                Math.Abs(cTop - initSelf.Top) <= 1.5)
-                cTop = rawRect.Top;
-
-            candidateRect = new Rect(
-                cLeft,
-                cTop,
-                Math.Max(FenceLayoutEngine.DefaultMinWidth, cRight - cLeft),
-                Math.Max(FenceLayoutEngine.DefaultMinHeight, cBottom - cTop));
-        }
-
-        // 2) 2D 快照弹性联动缩放：写入待提交队列
-        Rect finalRect = candidateRect;
-        if (Settings.EnableCooperativeResize && snapshot.Count > 1)
-        {
-            var solution = FenceLayoutEngine.SolveCooperativeResizeFromSnapshot(
-                resizedFenceId,
-                activeEdges,
-                candidateRect,
-                snapshot,
-                _resizeRolledUpIds,
-                _resizeWorkArea,
-                gap: gap);
-
-            finalRect = solution.ClampedDraggedRect;
-
-            if (solution.NeighborUpdates.Count > 0)
-            {
-                foreach (var (id, targetBounds) in solution.NeighborUpdates)
-                {
-                    _resizePendingNeighborBounds[id] = targetBounds;
-                }
-                _resizeHasPendingCommit = true;
-            }
-        }
-
-        // 3) 按最新目标几何汇总对齐参考线（复用列表），并按显示器 Hz 节奏批提交至 DWM
-        if (Settings.EnableSnapToGrid)
-        {
-            _resizeLiveOthers.Clear();
-            foreach (var (id, window) in _windows)
-            {
-                if (id == resizedFenceId || !window.IsVisible) continue;
-                if (_resizePendingNeighborBounds.TryGetValue(id, out var pending))
-                {
-                    double h = window.Data.IsRolledUp ? 36.0 : pending.Height;
-                    _resizeLiveOthers.Add(new Rect(pending.Left, pending.Top, pending.Width, h));
-                }
-                else
-                {
-                    _resizeLiveOthers.Add(window.GetCurrentEffectiveBounds());
-                }
-            }
-
-            var guides = SnapGeometryHelper.CollectGuidesForRect(finalRect, _resizeLiveOthers, gap: gap, filterEdges: activeEdges);
-            _resizePendingGuides.Clear();
-            for (int i = 0; i < guides.Count; i++)
-            {
-                _resizePendingGuides.Add(guides[i]);
-            }
-            _resizePendingGuidesDirty = true;
-            _resizeHasPendingCommit = true;
-        }
-
-        if (_resizeHasPendingCommit)
-        {
-            long nowTicks = Stopwatch.GetTimestamp();
-            double elapsedMs = _resizeLastCommitTicks == 0
-                ? double.MaxValue
-                : (nowTicks - _resizeLastCommitTicks) * 1000.0 / Stopwatch.Frequency;
-            if (elapsedMs >= _resizeMinCommitIntervalMs)
-            {
-                FlushPendingResizeCommit(nowTicks, updateGuides: true);
-            }
-        }
-
-        return finalRect;
-    }
-
-    private static Rect GetWorkAreaForRect(Rect rect)
-    {
-        var primary = SystemParameters.WorkArea;
-        var center = new Point(rect.Left + rect.Width * 0.5, rect.Top + rect.Height * 0.5);
-        if (primary.Contains(center))
-            return primary;
-
-        return new Rect(
-            SystemParameters.VirtualScreenLeft,
-            SystemParameters.VirtualScreenTop,
-            SystemParameters.VirtualScreenWidth,
-            SystemParameters.VirtualScreenHeight);
-    }
-
-    private static bool IsCoupledAlongActiveEdges(Rect initSelf, Rect rawRect, Rect other, SnapGeometryHelper.ResizeEdges activeEdges)
-    {
-        double spanTop = Math.Min(initSelf.Top, rawRect.Top);
-        double spanBottom = Math.Max(initSelf.Bottom, rawRect.Bottom);
-        double spanLeft = Math.Min(initSelf.Left, rawRect.Left);
-        double spanRight = Math.Max(initSelf.Right, rawRect.Right);
-
-        double vOverlap = Math.Min(spanBottom, other.Bottom) - Math.Max(spanTop, other.Top);
-        double hOverlap = Math.Min(spanRight, other.Right) - Math.Max(spanLeft, other.Left);
-
-        if (vOverlap >= 16)
-        {
-            if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Right) && other.Left >= initSelf.Right - 28)
-                return true;
-            if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Left) && other.Right <= initSelf.Left + 28)
-                return true;
-        }
-
-        if (hOverlap >= 16)
-        {
-            if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Bottom) && other.Top >= initSelf.Bottom - 28)
-                return true;
-            if (activeEdges.HasFlag(SnapGeometryHelper.ResizeEdges.Top) && other.Bottom <= initSelf.Top + 28)
-                return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// 缩放会话结束（WM_EXITSIZEMOVE）：冲刷尾部相邻更新、清理快照、隐藏参考线并落盘配置。
-    /// </summary>
-    public void EndResizeSession()
-    {
-        if (_resizeHasPendingCommit)
-        {
-            FlushPendingResizeCommit(Stopwatch.GetTimestamp(), updateGuides: false);
-        }
-
-        StopResizeFlushLoop();
-        _resizePendingNeighborBounds.Clear();
-        _resizePendingGuides.Clear();
-        _resizeAlignTargets.Clear();
-        _resizeBatchOps.Clear();
-        _resizeUpdatedNeighbors.Clear();
-        _resizeLiveOthers.Clear();
-        _resizePendingGuidesDirty = false;
-        _resizeHasPendingCommit = false;
-        _resizeSnapshot = null;
-        _resizeRolledUpIds = null;
-        _resizeEdgesBrokenFree = SnapGeometryHelper.ResizeEdges.None;
-        foreach (var win in _windows.Values)
-        {
-            win.SetFastBackdropDuringMotion(false);
-        }
-        HideAlignmentGuides();
-        SaveLayout();
-        FencesCollectionChanged?.Invoke();
-    }
-
     /// <summary>
     /// 跨围栏拖拽移动自定义条目（支持普通条目与虚拟子组，并支持直接落入目标围栏的指定子组层级）。
     /// </summary>
@@ -1826,7 +879,7 @@ public sealed partial class FenceManager : IDisposable
         if (_windows.TryGetValue(sourceFenceId, out var srcWin)) srcWin.RefreshItems();
         if (_windows.TryGetValue(targetFenceId, out var dstWin)) dstWin.RefreshItems();
 
-        SaveLayout();
+        SaveContent();
         return true;
     }
 
@@ -1848,6 +901,25 @@ public sealed partial class FenceManager : IDisposable
         var affected = new HashSet<string>(r1.AffectedFenceIds, StringComparer.Ordinal);
         affected.UnionWith(r2.AffectedFenceIds);
 
+        return FinishDesktopRules(totalAdded, affected, showNotification);
+    }
+
+    internal async Task<int> RunAutoRulesOnDesktopAsync(bool showNotification)
+    {
+        var settings = Settings;
+        var paths = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+        };
+        var candidates = await AutoRuleEngine.ScanAsync(paths.Distinct(StringComparer.OrdinalIgnoreCase), CancellationToken.None);
+        if (_disposed || settings != Settings) return 0;
+        var result = AutoRuleEngine.OrganizeCandidates(candidates, Settings);
+        return FinishDesktopRules(result.AddedCount, result.AffectedFenceIds, showNotification);
+    }
+
+    private int FinishDesktopRules(int totalAdded, HashSet<string> affected, bool showNotification)
+    {
         foreach (string fenceId in affected)
         {
             if (_windows.TryGetValue(fenceId, out var win))
@@ -1856,7 +928,7 @@ public sealed partial class FenceManager : IDisposable
 
         if (totalAdded > 0)
         {
-            SaveLayout();
+            SaveContent();
         }
 
         if (showNotification)
@@ -2059,7 +1131,7 @@ public sealed partial class FenceManager : IDisposable
     {
         if (Settings.OnboardingCompleted) return;
         Settings.OnboardingCompleted = true;
-        SaveLayout();
+        SaveContent();
     }
 
     public void ApplyOnboardingSelection(
@@ -2074,6 +1146,11 @@ public sealed partial class FenceManager : IDisposable
             directories,
             selectedCategories,
             ensureTodayMemo);
+        FinishOnboarding(result, watchDesktopForRules, hideNativeIcons);
+    }
+
+    internal void FinishOnboarding(AutoRuleEngine.OrganizeResult result, bool watchDesktopForRules, bool hideNativeIcons)
+    {
 
         Settings.AutoWatchDesktopForRules = watchDesktopForRules;
         Settings.HideNativeDesktopIconsWhileRunning = hideNativeIcons;
@@ -2166,11 +1243,12 @@ public sealed partial class FenceManager : IDisposable
             }
         }
 
-        SaveLayout();
         if (result.CreatedFenceIds.Count > 0)
         {
+            SaveLayout();
             FencesCollectionChanged?.Invoke();
         }
+        else SaveContent();
         return result.Response;
     }
 
@@ -2193,7 +1271,7 @@ public sealed partial class FenceManager : IDisposable
         if (due.Count == 0) return;
 
         // 仅标记 ReminderNotified 持久化，不重刷清单视图以免打断正在编辑行的键盘焦点
-        SaveLayout();
+        SaveContent();
 
         var first = due[0];
         string body = due.Count == 1
@@ -2223,8 +1301,10 @@ public sealed partial class FenceManager : IDisposable
     public void SaveLayout()
     {
         RecordCurrentDisplayLayout();
-        _storage.ScheduleSave(Settings);
+        SaveContent();
     }
+
+    internal void SaveContent() => _storage.ScheduleSave(Settings);
 
     private Point GetNextCascadePosition()
     {
@@ -2233,10 +1313,18 @@ public sealed partial class FenceManager : IDisposable
         return new Point(workArea.Left + 80 + offset, workArea.Top + 80 + offset);
     }
 
-    private void UpdateDesktopRuleWatcher()
+    private void StopDesktopRuleWatcher()
     {
+        _desktopWatchLifetime?.Cancel();
+        _desktopWatchLifetime?.Dispose();
+        _desktopWatchLifetime = null;
         _desktopAutoRuleWatcher?.Dispose();
         _desktopAutoRuleWatcher = null;
+    }
+
+    private void UpdateDesktopRuleWatcher()
+    {
+        StopDesktopRuleWatcher();
 
         if (!Settings.AutoWatchDesktopForRules) return;
 
@@ -2248,30 +1336,57 @@ public sealed partial class FenceManager : IDisposable
             _desktopAutoRuleWatcher = new FileSystemWatcher(desktopDir)
             {
                 IncludeSubdirectories = false,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
-                EnableRaisingEvents = true
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName
             };
-            _desktopAutoRuleWatcher.Created += (_, e) => OnDesktopFileCreated(e.FullPath);
-            _desktopAutoRuleWatcher.Renamed += (_, e) => OnDesktopFileCreated(e.FullPath);
+            _desktopWatchLifetime = new();
+            var token = _desktopWatchLifetime.Token;
+            var pending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var dispatcher = Application.Current.Dispatcher;
+            void Enqueue(object sender, FileSystemEventArgs e)
+            {
+                lock (pending)
+                {
+                    if (token.IsCancellationRequested || !pending.Add(e.FullPath) || pending.Count > 1) return;
+                }
+                _ = ProcessDesktopBatchAsync(pending, dispatcher, token);
+            }
+            _desktopAutoRuleWatcher.Created += Enqueue;
+            _desktopAutoRuleWatcher.Renamed += Enqueue;
+            _desktopAutoRuleWatcher.EnableRaisingEvents = true;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            // ignore watcher startup error
+            StopDesktopRuleWatcher();
+            _trayService.ShowBalloon("无法监听桌面", ex.Message);
         }
     }
 
-    private void OnDesktopFileCreated(string fullPath)
+    private async Task ProcessDesktopBatchAsync(HashSet<string> pending, Dispatcher dispatcher, CancellationToken token)
     {
-        Application.Current?.Dispatcher.BeginInvoke(() =>
+        try
         {
-            string? fenceId = AutoRuleEngine.TryRouteSinglePath(fullPath, Settings);
-            if (fenceId != null)
+            await Task.Delay(250, token).ConfigureAwait(false);
+            string[] paths;
+            lock (pending)
             {
-                if (_windows.TryGetValue(fenceId, out var win))
-                    win.RefreshItems();
-                SaveLayout();
+                paths = pending.ToArray();
+                pending.Clear();
             }
-        });
+            var candidates = AutoRuleEngine.ProbePaths(paths, token);
+            if (candidates.Count == 0) return;
+            await dispatcher.InvokeAsync(() =>
+            {
+                if (_disposed || token.IsCancellationRequested || !Settings.AutoWatchDesktopForRules) return;
+                var result = AutoRuleEngine.OrganizeCandidates(candidates, Settings);
+                foreach (string id in result.AffectedFenceIds)
+                    if (_windows.TryGetValue(id, out var win)) win.RefreshItems();
+                if (result.AddedCount > 0) SaveContent();
+            }, DispatcherPriority.Background, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || dispatcher.HasShutdownStarted)
+        {
+            // 关闭或重设监听器时丢弃旧批次。
+        }
     }
 
     public void Dispose()
@@ -2302,7 +1417,8 @@ public sealed partial class FenceManager : IDisposable
         _onboardingWindow = null;
         DisposeTranslation();
         DisposeGoogleCalendar();
-        _desktopAutoRuleWatcher?.Dispose();
+        StopDesktopRuleWatcher();
+        _storage.AutoSaveFailed -= OnAutoSaveFailed;
         _hotkeyService.Dispose();
         UnsubscribePerformanceEvents();
         DisposeRightDragUi();
