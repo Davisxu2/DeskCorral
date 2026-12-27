@@ -7,7 +7,7 @@ namespace DeskCorral.Services;
 public sealed partial class FenceManager
 {
     private readonly TodoSyncService _todoSync;
-    internal bool SyncingTodos { get; private set; }
+    internal bool SyncingTodos => _todoSync.IsSyncing;
     private DateTime? _lastTodoSync;
     private string _todoSyncMessage = "";
     internal string TodoSyncStatus => (_lastTodoSync is { } time ? $"上次同步：{time:G}。" : "") + _todoSyncMessage;
@@ -47,14 +47,20 @@ public sealed partial class FenceManager
     // 调用和 await 后的合并都在界面线程；同一轮上传结束前不再启动下一轮。
     internal async Task SyncTodosAsync(string? path = null, FenceData? joining = null, string? listId = null)
     {
+        var cycle = _todoSync.RunOnceAsync(() => RunTodoSyncAsync(path, joining, listId));
+        if (!cycle.IsCompleted) _settingsWindow?.RefreshTodoSync();
+        await cycle;
+        if (!_disposed && (joining != null || Settings.TodoSyncFolder != null)) _settingsWindow?.RefreshTodoSync();
+    }
+
+    private async Task RunTodoSyncAsync(string? path, FenceData? joining, string? listId)
+    {
         var settings = Settings;
         path ??= settings.TodoSyncFolder;
-        if (_disposed || path == null || SyncingTodos) return;
+        if (_disposed || path == null) return;
         if (joining == null && settings.Fences.All(fence => fence.TodoSyncLink == null)) return;
-        SyncingTodos = true;
         try
         {
-            _settingsWindow?.RefreshTodoSync();
             var folder = await Task.Run(() => TodoSyncStore.ReadFolder(path));
             if (_disposed || settings != Settings) return;
             if (joining != null && listId != null && !folder.Files.Any(file => file.Document.Lists.Any(list => list.Id == listId)))
@@ -83,11 +89,6 @@ public sealed partial class FenceManager
             if (_disposed || settings != Settings) return;
             _todoSyncMessage = ex is DirectoryNotFoundException ? "同步文件夹不存在，已暂停，请检查网盘。" : ex.Message;
             if (ex is IOException or UnauthorizedAccessException) SaveContent();
-        }
-        finally
-        {
-            SyncingTodos = false;
-            if (!_disposed) _settingsWindow?.RefreshTodoSync();
         }
     }
 }

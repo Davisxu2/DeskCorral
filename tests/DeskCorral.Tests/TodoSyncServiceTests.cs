@@ -79,6 +79,8 @@ public sealed class TodoSyncServiceTests : IDisposable
 
         public void TurnOffSync() => _service.TurnOff(Settings);
 
+        public Task RunOnceAsync(Func<Task> synchronize) => _service.RunOnceAsync(synchronize);
+
         public void LinkAgain() => Fence.TodoSyncLink = new TodoSyncLink { ListId = ListId };
 
         /// <summary>相当于主程序没开时由 MCP 直接改 config.json。</summary>
@@ -656,6 +658,28 @@ public sealed class TodoSyncServiceTests : IDisposable
         SyncAll(home, office);
         Assert.Equal(["甲"], office.Texts);
         Assert.Equal(["乙"], home.Texts);
+    }
+
+    [Fact]
+    public async Task TimerDuringStartup_WaitsForPendingReadBeforeCheckingReminders()
+    {
+        var (office, home) = ComputersSharing("甲");
+        office.Todo("甲").ReminderAt = "2026-12-28T09:00";
+        SyncAll(office, home);
+        office.Todo("甲").IsCompleted = true;
+        office.Sync();
+        var download = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startup = home.RunOnceAsync(async () => { await download.Task; home.Sync(); });
+        async Task Tick()
+        {
+            await home.RunOnceAsync(() => throw new InvalidOperationException("不应重复读取"));
+            Assert.Empty(TodoCommandService.CollectDueReminders(home.Settings, new DateTime(2026, 12, 29)));
+        }
+        var tick = Tick();
+        Assert.False(tick.IsCompleted);
+        download.SetResult();
+        await Task.WhenAll(startup, tick);
+        Assert.True(home.Todo("甲").IsCompleted);
     }
 
     [Fact]

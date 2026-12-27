@@ -19,6 +19,11 @@ public sealed class TodoSyncService(
     Action<AppSettings> backUpBeforeJoin)
 {
     private TodoSyncDocument? _document;
+    private Task _activeSync = Task.CompletedTask;
+    public bool IsSyncing => !_activeSync.IsCompleted;
+
+    /// <summary>由界面线程调用。计时器遇到启动或手动加入时，等待同一轮完成再检查提醒。</summary>
+    public Task RunOnceAsync(Func<Task> synchronize) => IsSyncing ? _activeSync : _activeSync = synchronize();
 
     /// <summary>关闭同步并退出所有清单，本机待办全部留下。以后重新开启时按首次合并处理。</summary>
     public void TurnOff(AppSettings settings)
