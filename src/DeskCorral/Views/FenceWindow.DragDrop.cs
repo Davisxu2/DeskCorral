@@ -60,8 +60,8 @@ public partial class FenceWindow
     {
         draggedItemId = string.Empty;
         if (Data.Kind != FenceKind.Custom ||
-            !data.GetDataPresent(InternalDragFormat) ||
-            data.GetData(InternalDragFormat) is not string payload)
+            !data.GetDataPresent(FenceItemDrag.InternalFormat) ||
+            data.GetData(FenceItemDrag.InternalFormat) is not string payload)
         {
             return false;
         }
@@ -241,7 +241,7 @@ public partial class FenceWindow
         {
             ClearDropTargetHighlight();
             _itemsView?.SetBreadcrumbDropHighlight(true);
-            e.Effects = DragDropEffects.Move;
+            e.Effects = FenceItemDrag.AllowedEffects;
             e.Handled = true;
             return;
         }
@@ -345,7 +345,7 @@ public partial class FenceWindow
                     ? "松手将图片贴入备忘录（不改动原图）"
                     : (Data.MemoMode == MemoMode.Checklist ? "松手导入为待办事项" : "松手追加内容到备忘录"));
             }
-            e.Effects = e.Data.GetDataPresent(InternalDragFormat) ? DragDropEffects.Move : DragDropEffects.Copy;
+            e.Effects = FenceItemDrag.AllowedEffects;
         }
         else
         {
@@ -371,7 +371,7 @@ public partial class FenceWindow
             {
                 HighlightTileDropTarget(target);
                 HighlightSectionDropTarget(target == null ? section : null);
-                e.Effects = DragDropEffects.Move;
+                e.Effects = FenceItemDrag.AllowedEffects;
             }
             else
             {
@@ -395,8 +395,8 @@ public partial class FenceWindow
         {
             var (_, hoverSection) = HitTestDropTarget(e);
             if (hoverSection is { HasCanvasBounds: true } &&
-                e.Data.GetDataPresent(InternalDragFormat) &&
-                e.Data.GetData(InternalDragFormat) is string crossPayload)
+                e.Data.GetDataPresent(FenceItemDrag.InternalFormat) &&
+                e.Data.GetData(FenceItemDrag.InternalFormat) is string crossPayload)
             {
                 var parts = crossPayload.Split('|', 2);
                 if (parts.Length == 2 && _manager.IsCustomItemGroup(parts[0], parts[1]))
@@ -430,7 +430,7 @@ public partial class FenceWindow
             ClearDropTargetHighlight();
         }
 
-        e.Effects = e.Data.GetDataPresent(InternalDragFormat) ? DragDropEffects.Move : DragDropEffects.Copy;
+        e.Effects = FenceItemDrag.AllowedEffects;
         e.Handled = true;
     }
 
@@ -504,8 +504,8 @@ public partial class FenceWindow
 
         // 1. 跨围栏移动、拖入子围栏或拖拽重排（可跨分区）
         if (Data.Kind == FenceKind.Custom &&
-            e.Data.GetDataPresent(InternalDragFormat) &&
-            e.Data.GetData(InternalDragFormat) is string payload)
+            e.Data.GetDataPresent(FenceItemDrag.InternalFormat) &&
+            e.Data.GetData(FenceItemDrag.InternalFormat) is string payload)
         {
             var parts = payload.Split('|', 2);
             if (parts.Length == 2 && parts[0] != Data.Id)
@@ -617,7 +617,7 @@ public partial class FenceWindow
             }
             return false;
         }
-        if (data.GetDataPresent(InternalDragFormat))
+        if (data.GetDataPresent(FenceItemDrag.InternalFormat))
             return Data.Kind == FenceKind.Custom;
         if (data.GetDataPresent(DataFormats.FileDrop))
             return !(Data.Kind == FenceKind.FolderPortal && _isDraggingOutItem);

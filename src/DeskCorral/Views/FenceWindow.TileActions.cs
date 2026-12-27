@@ -399,17 +399,7 @@ public partial class FenceWindow
             return;
 
         _sectionDragCandidate = null;
-        var dataObj = new DataObject();
-        dataObj.SetData(InternalDragFormat, $"{Data.Id}|{group.Id}");
-        _isDraggingOutItem = true;
-        try
-        {
-            DragDrop.DoDragDrop(this, dataObj, DragDropEffects.Move);
-        }
-        finally
-        {
-            _isDraggingOutItem = false;
-        }
+        StartItemDrag(group);
     }
 
     private void OnSectionHeaderMouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -831,32 +821,18 @@ public partial class FenceWindow
         _dragCandidateItem = null;
         _mouseDownTile = null;
 
-        var dataObj = new DataObject();
-        bool hasFileDrop = !itemToDrag.IsGroup &&
-                           !string.IsNullOrWhiteSpace(itemToDrag.TargetPath) &&
-                           (File.Exists(itemToDrag.TargetPath) || Directory.Exists(itemToDrag.TargetPath));
-        if (hasFileDrop)
-        {
-            dataObj.SetFileDropList([itemToDrag.TargetPath]);
-        }
+        StartItemDrag(itemToDrag);
+    }
 
-        DragDropEffects allowedEffects;
-        if (Data.Kind == FenceKind.Custom)
-        {
-            dataObj.SetData(InternalDragFormat, $"{Data.Id}|{itemToDrag.Id}");
-            allowedEffects = DragDropEffects.Move | DragDropEffects.Copy;
-        }
-        else
-        {
-            if (!hasFileDrop)
-                return;
-            allowedEffects = DragDropEffects.Copy;
-        }
+    private void StartItemDrag(FenceItem item)
+    {
+        if (FenceItemDrag.CreateData(Data, item) is not { } data)
+            return;
 
         _isDraggingOutItem = true;
         try
         {
-            DragDrop.DoDragDrop(this, dataObj, allowedEffects);
+            DragDrop.DoDragDrop(this, data, FenceItemDrag.AllowedEffects);
         }
         finally
         {

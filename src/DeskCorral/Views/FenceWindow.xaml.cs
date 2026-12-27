@@ -397,7 +397,6 @@ public sealed class MemoAttachmentViewModel : INotifyPropertyChanged
 public partial class FenceWindow : Window
 {
     private const double CollapsedHeight = 36.0;
-    private const string InternalDragFormat = "DeskCorral.ItemMove";
 
     // 复用冻结后的缓动函数实例，避免每次悬停/点击动画反复堆分配
     private static readonly CubicEase EaseOutCubic = FreezeEase(new CubicEase { EasingMode = EasingMode.EaseOut });
