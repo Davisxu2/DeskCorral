@@ -25,7 +25,7 @@ public sealed record TodoSyncItem
     public TodoSyncField<TodoSyncContent> Content { get; init; } = new();
 
     /// <summary>已拆成独立待办的冲突写法。写法本身仍留在 Content 里，否则几台电脑各留不同的一条时会互相抵消。</summary>
-    public List<TodoSyncStamp> ContentSplitIntoCopies { get; init; } = [];
+    public List<TodoSyncWrite<TodoSyncContent>> ContentSplitIntoCopies { get; init; } = [];
 
     public TodoSyncField<bool> IsCompleted { get; init; } = new();
     public TodoSyncField<bool> IsPinned { get; init; } = new();

@@ -489,6 +489,34 @@ public sealed class TodoSyncMergerTests
     }
 
     [Fact]
+    public void RejoiningOnOriginalComputer_PreservesBothVersions()
+    {
+        var office = new Computer("office");
+        office.Add("T1", "甲");
+        var original = office.Publish();
+        office["T1"].Text = "乙";
+        office.Join(original);
+        office.Receive(original);
+        Assert.Equal(["甲", "乙" + ConflictSuffix], office.Checklist.Select(item => item.Text));
+    }
+
+    [Fact]
+    public void ReusedStamp_PreservesBothVersionsInEitherOrder()
+    {
+        var first = new Computer("office");
+        var restored = new Computer("office");
+        first.Add("T1", "甲");
+        restored.Add("T1", "乙");
+        foreach (var order in Orders([first.Publish(), restored.Publish()]))
+        {
+            var home = new Computer("home");
+            home.Receive(order);
+            home.Receive(order);
+            Assert.Equal(["乙", "甲" + ConflictSuffix], home.Checklist.Select(item => item.Text));
+        }
+    }
+
+    [Fact]
     public void Join_KeepsEverythingAndMatchesIdenticalTodos()
     {
         var office = new Computer("office");

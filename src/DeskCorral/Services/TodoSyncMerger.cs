@@ -172,7 +172,7 @@ public static class TodoSyncMerger
             Content = content,
             ContentSplitIntoCopies = first.ContentSplitIntoCopies
                 .Union(second.ContentSplitIntoCopies)
-                .Where(stamp => content.Writes.Any(write => write.Stamp == stamp))
+                .Where(content.Writes.Contains)
                 .ToList(),
             IsCompleted = MergeField(first.IsCompleted, second.IsCompleted),
             IsPinned = MergeField(first.IsPinned, second.IsPinned),
@@ -186,9 +186,13 @@ public static class TodoSyncMerger
     {
         Writes = KeepWritesNotReplacedBy(first, second)
             .Concat(KeepWritesNotReplacedBy(second, first))
-            .DistinctBy(write => write.Stamp)
+            // 整机还原可能复用编号。同编号的不同写法也要保留，并固定显示顺序。
+            .Distinct()
             .OrderBy(write => write.Stamp.DeviceId, StringComparer.Ordinal)
             .ThenBy(write => write.Stamp.Number)
+            .ThenBy(write => (write.Value as TodoSyncContent)?.Text, StringComparer.Ordinal)
+            .ThenBy(write => (write.Value as TodoSyncContent)?.DueDate, StringComparer.Ordinal)
+            .ThenBy(write => (write.Value as TodoSyncContent)?.ReminderAt, StringComparer.Ordinal)
             .ToList(),
         Seen = MergeSeen(first.Seen, second.Seen)
     };
@@ -226,7 +230,7 @@ public static class TodoSyncMerger
     /// </summary>
     private static List<TodoSyncWrite<TodoSyncContent>> RemainingContent(TodoSyncItem item)
     {
-        var notSplit = item.Content.Writes.Where(write => !item.ContentSplitIntoCopies.Contains(write.Stamp)).ToList();
+        var notSplit = item.Content.Writes.Except(item.ContentSplitIntoCopies).ToList();
         return notSplit.Count > 0 ? notSplit : item.Content.Writes;
     }
 
@@ -256,14 +260,14 @@ public static class TodoSyncMerger
             if (IsDeleted(item)) continue;
 
             var conflicts = VisibleContent(item).GroupBy(write => write.Value).Skip(1)
-                .Where(version => version.Any(write => !item.ContentSplitIntoCopies.Contains(write.Stamp)))
+                .Where(version => version.Any(write => !item.ContentSplitIntoCopies.Contains(write)))
                 .ToList();
             if (conflicts.Count == 0) continue;
 
             items[i] = item with
             {
                 ContentSplitIntoCopies =
-                    [.. item.ContentSplitIntoCopies, .. conflicts.SelectMany(version => version).Select(write => write.Stamp)]
+                    [.. item.ContentSplitIntoCopies, .. conflicts.SelectMany(version => version)]
             };
             foreach (var version in conflicts)
             {
@@ -330,7 +334,12 @@ public static class TodoSyncMerger
         {
             item = item with
             {
-                Content = MergeField(item.Content, Write(new TodoSyncField<TodoSyncContent>(), ContentOf(local), stamp))
+                // 同一台电脑退出后再加入，新编号也不代表看过旧内容。
+                Content = MergeField(item.Content, new TodoSyncField<TodoSyncContent>
+                {
+                    Seen = new() { [stamp.DeviceId] = stamp.Number },
+                    Writes = [.. item.Content.Writes, new(stamp, ContentOf(local))]
+                })
             };
         }
         if (current.IsCompleted && !local.IsCompleted)
