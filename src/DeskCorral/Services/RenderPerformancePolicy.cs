@@ -6,7 +6,6 @@ namespace DeskCorral.Services;
 public enum PetRenderMode
 {
     HighRefresh = 0,
-    Awake20Fps = 1,
     Capped15Fps = 2,
     PausedIdle = 3,
     Awake12Fps = 4,
@@ -34,7 +33,6 @@ public static class RenderPerformancePolicy
         PetRenderMode.Awake12Fps => TimeSpan.FromSeconds(1.0 / 12),
         PetRenderMode.Sleep6Fps => TimeSpan.FromSeconds(1.0 / 6),
         PetRenderMode.Capped15Fps => TimeSpan.FromSeconds(1.0 / 15),
-        PetRenderMode.Awake20Fps => TimeSpan.FromSeconds(1.0 / 20),
         _ => throw new ArgumentOutOfRangeException(nameof(mode))
     };
 

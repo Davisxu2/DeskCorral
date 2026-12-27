@@ -60,7 +60,7 @@ public static class FolderPortalService
         ScanDirectory(directoryPath, sortMode, descending, showHiddenFiles, CancellationToken.None);
 
     internal static IEnumerable<FileSystemInfo> EnumerateEntries(
-        string? directoryPath, bool showHiddenFiles, CancellationToken token = default)
+        string? directoryPath, bool showHiddenFiles, CancellationToken token = default, Action? onError = null)
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(directoryPath)) yield break;
@@ -73,6 +73,7 @@ public static class FolderPortalService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             System.Diagnostics.Trace.TraceWarning("目录无法打开：{0}", ex.Message);
+            onError?.Invoke();
             yield break;
         }
 
@@ -88,6 +89,7 @@ public static class FolderPortalService
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     System.Diagnostics.Trace.TraceWarning("目录枚举中断：{0}", ex.Message);
+                    onError?.Invoke();
                     break;
                 }
                 var info = iterator.Current;
@@ -98,6 +100,7 @@ public static class FolderPortalService
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     System.Diagnostics.Trace.TraceWarning("无法读取目录项属性：{0}", ex.Message);
+                    onError?.Invoke();
                     continue;
                 }
                 yield return info;

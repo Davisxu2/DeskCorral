@@ -128,6 +128,20 @@ public sealed class FolderPortalServiceTests : IDisposable
     }
 
     [Fact]
+    public void SearchSession_RetriesUnavailableDirectoryWhenItReturns()
+    {
+        string path = Path.Combine(_tempDir, "portal");
+        var portal = new FenceData { Kind = FenceKind.FolderPortal, PortalPath = path };
+        var session = new FenceSearchService.SearchSession();
+        Assert.Empty(session.Search([portal], "restored.txt", 1, CancellationToken.None));
+
+        Directory.CreateDirectory(path);
+        File.WriteAllText(Path.Combine(path, "restored.txt"), "found");
+        var result = Assert.Single(session.Search([portal], "restored.txt", 1, CancellationToken.None));
+        Assert.Equal("restored.txt", result.PrimaryText);
+    }
+
+    [Fact]
     public void CancellationStopsEnumerationAndDoesNotPoisonTheNextQuery()
     {
         using var source = new CancellationTokenSource();

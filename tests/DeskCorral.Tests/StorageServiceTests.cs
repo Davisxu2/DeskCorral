@@ -379,11 +379,16 @@ public sealed class StorageServiceTests : IDisposable
             var settings = new AppSettings { EnableAutoBackup = false, AiOrganizePreferences = "old" };
             storage.ScheduleSave(settings);
             await WaitUntilAsync(() => File.Exists(path + ".tmp"));
-            settings.AiOrganizePreferences = "latest";
-            storage.ScheduleSave(settings);
-            var error = await warning.Task.WaitAsync(TimeSpan.FromSeconds(12));
-            Assert.True(error is IOException or UnauthorizedAccessException);
+            // 持续编辑时，新的快照不能让写盘失败的提示一直推迟。
+            for (int i = 0; i < 10 && !warning.Task.IsCompleted; i++)
+            {
+                settings.AiOrganizePreferences = "latest";
+                storage.ScheduleSave(settings);
+                await Task.WhenAny(warning.Task, Task.Delay(700));
+            }
             Directory.Delete(path);
+            Assert.True(warning.Task.IsCompletedSuccessfully);
+            Assert.True(await warning.Task is IOException or UnauthorizedAccessException);
         }
         Assert.Equal(1, reports);
         Assert.Equal("latest", new ConfigFileStore(path).Load().AiOrganizePreferences);

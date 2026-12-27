@@ -18,8 +18,9 @@ public sealed class StorageService : IDisposable
     private AppSettings? _uiPendingSettings;
     private sealed record Snapshot(byte[] Bytes, IReadOnlyList<BackupMemoAssetRef> Assets, bool BackupEnabled);
     private Snapshot? _pending;
+    private const int MaxRetries = 3;
     private int _retryCount;
-    private bool _failureReported;
+    private int _consecutiveFailures;
     public event Action<Exception>? AutoSaveFailed;
     private DateOnly _lastAutoBackupDate;
     private volatile bool _disposed;
@@ -106,7 +107,7 @@ public sealed class StorageService : IDisposable
                 _debounceTimer?.Change(Timeout.Infinite, Timeout.Infinite);
             }
             _store.WriteAtomicUtf8(utf8);
-            _failureReported = false;
+            _consecutiveFailures = 0;
         }
     }
 
@@ -165,7 +166,7 @@ public sealed class StorageService : IDisposable
             try
             {
                 _store.WriteAtomicUtf8(snapshot.Bytes);
-                _failureReported = false;
+                _consecutiveFailures = 0;
                 lock (_saveLock)
                 {
                     if (ReferenceEquals(_pending, snapshot)) _pending = null;
@@ -176,15 +177,11 @@ public sealed class StorageService : IDisposable
                 System.Diagnostics.Trace.TraceWarning("自动保存失败：{0}", ex.Message);
                 lock (_saveLock)
                 {
-                    // 写盘期间可能已经有更新的快照，旧重试不能覆盖它或重置其定时器。
-                    if (_disposed || !ReferenceEquals(_pending, snapshot)) return;
-                    if (_retryCount < 3)
-                    {
+                    if (_disposed) return;
+                    // 每份快照独立重试，但连续写盘失败只在成功后清零。
+                    if (ReferenceEquals(_pending, snapshot) && _retryCount < MaxRetries)
                         _debounceTimer?.Change(300 << _retryCount++, Timeout.Infinite);
-                        return;
-                    }
-                    if (_failureReported) return;
-                    _failureReported = true;
+                    if (++_consecutiveFailures != MaxRetries + 1) return;
                     failure = ex;
                 }
             }

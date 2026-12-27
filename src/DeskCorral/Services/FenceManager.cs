@@ -886,24 +886,6 @@ public sealed partial class FenceManager : IDisposable
     /// <summary>
     /// 运行自动归类规则扫描用户桌面与公用桌面（不移动或删除原始桌面文件）。
     /// </summary>
-    public int RunAutoRulesOnDesktop(bool showNotification = false)
-    {
-        string userDesktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        string publicDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
-
-        var r1 = AutoRuleEngine.OrganizeDirectory(userDesktop, Settings);
-        var r2 = !string.IsNullOrWhiteSpace(publicDesktop) &&
-                 !publicDesktop.Equals(userDesktop, StringComparison.OrdinalIgnoreCase)
-            ? AutoRuleEngine.OrganizeDirectory(publicDesktop, Settings)
-            : new AutoRuleEngine.OrganizeResult(0, []);
-
-        int totalAdded = r1.AddedCount + r2.AddedCount;
-        var affected = new HashSet<string>(r1.AffectedFenceIds, StringComparer.Ordinal);
-        affected.UnionWith(r2.AffectedFenceIds);
-
-        return FinishDesktopRules(totalAdded, affected, showNotification);
-    }
-
     internal async Task<int> RunAutoRulesOnDesktopAsync(bool showNotification)
     {
         var settings = Settings;
@@ -915,31 +897,26 @@ public sealed partial class FenceManager : IDisposable
         var candidates = await AutoRuleEngine.ScanAsync(paths.Distinct(StringComparer.OrdinalIgnoreCase), CancellationToken.None);
         if (_disposed || settings != Settings) return 0;
         var result = AutoRuleEngine.OrganizeCandidates(candidates, Settings);
-        return FinishDesktopRules(result.AddedCount, result.AffectedFenceIds, showNotification);
-    }
-
-    private int FinishDesktopRules(int totalAdded, HashSet<string> affected, bool showNotification)
-    {
-        foreach (string fenceId in affected)
+        foreach (string fenceId in result.AffectedFenceIds)
         {
             if (_windows.TryGetValue(fenceId, out var win))
                 win.RefreshItems();
         }
 
-        if (totalAdded > 0)
+        if (result.AddedCount > 0)
         {
             SaveContent();
         }
 
         if (showNotification)
         {
-            string msg = totalAdded > 0
-                ? $"已按规则将 {totalAdded} 个桌面条目归类到对应围栏（原桌面文件保持不动）。"
+            string msg = result.AddedCount > 0
+                ? $"已按规则将 {result.AddedCount} 个桌面条目归类到对应围栏（原桌面文件保持不动）。"
                 : "未发现可新增归类的桌面条目（所有匹配项已在围栏中）。";
             _trayService.ShowBalloon("桌面自动归类完成", msg);
         }
 
-        return totalAdded;
+        return result.AddedCount;
     }
 
     public void ApplyGlobalSettingsChanged()
@@ -1032,6 +1009,8 @@ public sealed partial class FenceManager : IDisposable
     public void ReloadAllFromSettings(AppSettings newSettings)
     {
         CancelAutoArrangeAnimation();
+        _onboardingWindow?.Close();
+        StopDesktopRuleWatcher();
         if (_isPeekModeActive)
         {
             _isPeekModeActive = false;
@@ -1132,21 +1111,6 @@ public sealed partial class FenceManager : IDisposable
         if (Settings.OnboardingCompleted) return;
         Settings.OnboardingCompleted = true;
         SaveContent();
-    }
-
-    public void ApplyOnboardingSelection(
-        IReadOnlyList<string> directories,
-        IReadOnlyList<OnboardingCategory> selectedCategories,
-        bool ensureTodayMemo,
-        bool watchDesktopForRules,
-        bool hideNativeIcons)
-    {
-        var result = AutoRuleEngine.ApplyOnboardingCategories(
-            Settings,
-            directories,
-            selectedCategories,
-            ensureTodayMemo);
-        FinishOnboarding(result, watchDesktopForRules, hideNativeIcons);
     }
 
     internal void FinishOnboarding(AutoRuleEngine.OrganizeResult result, bool watchDesktopForRules, bool hideNativeIcons)
@@ -1324,11 +1288,18 @@ public sealed partial class FenceManager : IDisposable
 
     private void UpdateDesktopRuleWatcher()
     {
-        StopDesktopRuleWatcher();
-
-        if (!Settings.AutoWatchDesktopForRules) return;
+        if (!Settings.AutoWatchDesktopForRules)
+        {
+            StopDesktopRuleWatcher();
+            return;
+        }
 
         string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        // 无关的设置变化不应取消等待归类的文件。
+        if (_desktopAutoRuleWatcher is { EnableRaisingEvents: true } watcher &&
+            string.Equals(watcher.Path, desktopDir, StringComparison.OrdinalIgnoreCase)) return;
+
+        StopDesktopRuleWatcher();
         if (!Directory.Exists(desktopDir)) return;
 
         try

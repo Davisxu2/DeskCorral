@@ -288,7 +288,8 @@ public static class FenceSearchService
 
         // 仅缓存完整的小目录；取消的扫描不发布，超大目录流式匹配而不截断。
         List<PortalFile>? snapshot = index == null ? null : [];
-        foreach (var info in FolderPortalService.EnumerateEntries(fence.PortalPath, fence.PortalShowHiddenFiles, token))
+        foreach (var info in FolderPortalService.EnumerateEntries(
+            fence.PortalPath, fence.PortalShowHiddenFiles, token, onError: () => snapshot = null))
         {
             bool isDir = info is DirectoryInfo;
             var file = new PortalFile(FolderPortalService.GetFriendlyDisplayName(info.Name, isDir), info.FullName, isDir);
