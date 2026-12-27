@@ -24,23 +24,19 @@ public sealed class TodoSyncMergerTests
 
         public TodoSyncList Publish()
         {
-            var recorded = TodoSyncMerger.RecordLocalChanges(State, Checklist, new TodoSyncStamp(name, _lastNumber + 1));
-            if (!ReferenceEquals(recorded, State)) _lastNumber++;
-            return State = recorded;
+            Receive();
+            return State;
         }
 
         public void Receive(params TodoSyncList[] others)
         {
-            Publish();
-            State = others.Aggregate(State, TodoSyncMerger.Merge);
-            TodoSyncMerger.ApplyTo(Checklist, State);
+            var result = TodoSyncMerger.Synchronize(State, Checklist, others, new TodoSyncStamp(name, _lastNumber + 1));
+            if (result.RecordedLocalChanges) _lastNumber++;
+            State = result.List;
         }
 
-        public void Join(TodoSyncList shared)
-        {
-            State = TodoSyncMerger.Join(shared, Checklist, new TodoSyncStamp(name, ++_lastNumber));
-            TodoSyncMerger.ApplyTo(Checklist, State);
-        }
+        public void Join(TodoSyncList shared) =>
+            State = TodoSyncMerger.Join(shared, Checklist, new TodoSyncStamp(name, ++_lastNumber)).List;
     }
 
     /// <summary>两台或三台电脑都已收到 T1“给李工发报价单”，截止 12-28。</summary>
@@ -83,6 +79,10 @@ public sealed class TodoSyncMergerTests
             Assert.Equal(Describe(expected), Describe(TodoSyncMerger.ToChecklist(fromLeft)));
             Assert.Equal(Describe(expected), Describe(TodoSyncMerger.ToChecklist(fromRight)));
 
+            // 待办在文件里的排列顺序不影响结果
+            var reversedItems = fromLeft with { Items = fromLeft.Items.AsEnumerable().Reverse().ToList() };
+            Assert.Equal(Describe(expected), Describe(TodoSyncMerger.ToChecklist(reversedItems)));
+
             // 一边合并一边收到重复的旧文件，结果也不变
             var withRepeats = order.Aggregate(fromLeft, TodoSyncMerger.Merge);
             Assert.Equal(Describe(expected), Describe(TodoSyncMerger.ToChecklist(withRepeats)));
@@ -117,10 +117,11 @@ public sealed class TodoSyncMergerTests
     [Fact]
     public void BothChangedContent_KeepsBothTextsAndMarksOneAsConflict()
     {
-        var (office, home, _) = ComputersSharingOneTodo();
+        var (office, home, laptop) = ComputersSharingOneTodo();
         office["T1"].Text = "给李工发新版报价单";
         home["T1"].Text = "给王工发报价单";
 
+        MergeInEveryOrder(office.Publish(), home.Publish(), laptop.Publish());
         ExchangeAll(office, home);
 
         Assert.Equal(Describe(office.Checklist), Describe(home.Checklist));
@@ -167,16 +168,82 @@ public sealed class TodoSyncMergerTests
         Assert.Equal(Describe(office.Checklist), Describe(laptop.Checklist));
     }
 
+    [Fact]
+    public void ConflictCopyConflictsAgain_KeepsBothTextsWithoutRepeatingTheSuffix()
+    {
+        var (_, home, laptop) = ComputersSharingOneTodo();
+        home["T1"].Text = "甲";
+        laptop["T1"].Text = "乙";
+        ExchangeAll(home, laptop);
+        // 两台都把副本改了，并保留末尾的标记
+        home.Checklist.Single(item => item.Id != "T1").Text = "丙" + ConflictSuffix;
+        laptop.Checklist.Single(item => item.Id != "T1").Text = "丁" + ConflictSuffix;
+
+        var merged = MergeInEveryOrder(home.Publish(), laptop.Publish());
+
+        Assert.Equal(3, merged.Count);
+        Assert.Contains(merged, item => item.Text == "丙" + ConflictSuffix);
+        Assert.Contains(merged, item => item.Text == "丁" + ConflictSuffix);
+    }
+
+    /// <summary>副本改过或删过之后，T1 又出现和副本相同的内容，并再次冲突。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SameTextConflictsAgainAfterItsCopyWasHandled_IsNotLost(bool deleteCopy)
+    {
+        var (_, home, laptop) = ComputersSharingOneTodo();
+        home["T1"].Text = "甲";
+        laptop["T1"].Text = "乙";
+        ExchangeAll(home, laptop);
+        var copy = laptop.Checklist.Single(item => item.Id != "T1");
+        string conflictedText = copy.Text.Replace(ConflictSuffix, "");
+
+        laptop["T1"].Text = conflictedText;
+        laptop.Publish();
+        copy.Text = "丙";
+        if (deleteCopy)
+        {
+            laptop.Publish();
+            laptop.Checklist.Remove(copy);
+        }
+        home["T1"].Text = "丁";
+
+        var texts = MergeInEveryOrder(home.Publish(), laptop.Publish())
+            .Select(item => item.Text.Replace(ConflictSuffix, "")).ToList();
+        Assert.Contains(conflictedText, texts);
+        Assert.Contains("丁", texts);
+        Assert.Equal(!deleteCopy, texts.Contains("丙"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DeletedText_DoesNotReturnWithAnUnseenNewText(bool deletedByAnotherComputer)
+    {
+        var (office, home, laptop) = ComputersSharingOneTodo();
+        home["T1"].Text = "已删的文字";
+        var deleting = deletedByAnotherComputer ? office : home;
+        deleting.Receive(home.Publish());
+        deleting.Delete("T1");
+        laptop["T1"].Text = "新的文字";
+
+        var merged = MergeInEveryOrder(office.Publish(), home.Publish(), laptop.Publish());
+
+        Assert.Equal("新的文字", Assert.Single(merged).Text);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void DeletedWithoutSeeingTheOtherChange_KeepsTheTodo(bool changeDueDate)
     {
-        var (office, home, _) = ComputersSharingOneTodo();
+        var (office, home, laptop) = ComputersSharingOneTodo();
         office.Delete("T1");
         if (changeDueDate) home["T1"].DueDate = "2026-12-30";
         else home["T1"].IsCompleted = true;
 
+        MergeInEveryOrder(office.Publish(), home.Publish(), laptop.Publish());
         ExchangeAll(office, home);
 
         Assert.Equal(Describe(office.Checklist), Describe(home.Checklist));
@@ -210,6 +277,7 @@ public sealed class TodoSyncMergerTests
         laptop.Add("T3", "写周报");
         office.Delete("T4");
         home.Receive(office.Publish());
+        MergeInEveryOrder(office.Publish(), home.Publish(), laptop.Publish());
         ExchangeAll(office, home, laptop);
 
         foreach (var computer in new[] { office, home, laptop })
@@ -331,7 +399,9 @@ public sealed class TodoSyncMergerTests
         for (int i = 0; i < 10; i++) office.Receive(home.State, state);
 
         Assert.Equal(once, Describe(office.Checklist));
-        Assert.Same(office.State, office.Publish());
+        var repeated = TodoSyncMerger.Synchronize(office.State, office.Checklist, [state], new TodoSyncStamp("office", 99));
+        Assert.False(repeated.RecordedLocalChanges);
+        Assert.False(repeated.ChecklistChanged);
     }
 
     [Fact]
@@ -403,7 +473,7 @@ public sealed class TodoSyncMergerTests
     }
 
     [Fact]
-    public void ApplyTo_KeepsLocalOrderBlankRowAndReminderState()
+    public void Synchronize_KeepsLocalOrderBlankRowAndReminderState()
     {
         var office = new Computer("office");
         office.Add("A", "甲");
@@ -424,6 +494,56 @@ public sealed class TodoSyncMergerTests
         Assert.False(home["A"].ReminderNotified);
         Assert.True(home["B"].ReminderNotified);
         Assert.DoesNotContain(home.State.Items, item => item.Id == "blank");
+    }
+
+    /// <summary>反复使用少量相同文字，专门触发“同样内容再次冲突”和“副本与原待办文字相同”。</summary>
+    [Fact]
+    public void RandomHistoriesReusingTheSameTexts_NeverLoseALatestText()
+    {
+        string[] texts = ["甲", "乙", "丙"];
+        for (int seed = 0; seed < 2000; seed++)
+        {
+            var random = new Random(seed);
+            var (office, home, laptop) = ComputersSharingOneTodo();
+            Computer[] computers = [office, home, laptop];
+            for (int step = 0; step < 20; step++)
+            {
+                var computer = computers[random.Next(3)];
+                if (computer.Checklist.Count > 0)
+                {
+                    var todo = computer.Checklist[random.Next(computer.Checklist.Count)];
+                    switch (random.Next(5))
+                    {
+                        case 0: todo.Text = texts[random.Next(3)]; break;
+                        case 1: todo.Text = computer.Checklist[random.Next(computer.Checklist.Count)].Text; break;
+                        case 2: todo.IsCompleted = !todo.IsCompleted; break;
+                        case 3: computer.Checklist.Remove(todo); break;
+                        default: computer.Checklist.Reverse(); break;
+                    }
+                }
+                computer.Publish();
+                if (random.Next(2) == 0) computer.Receive(computers[random.Next(3)].State);
+            }
+
+            // 每台最后把第一条改成固定文字，其他电脑都没看过
+            var latestTexts = new List<string>();
+            foreach (var computer in computers.Where(computer => computer.Checklist.Count > 0))
+            {
+                var todo = computer.Checklist[0];
+                todo.Text = "占位";
+                computer.Publish();
+                todo.Text = texts[random.Next(3)];
+                latestTexts.Add(todo.Text);
+                computer.Publish();
+            }
+
+            var merged = MergeInEveryOrder(computers.Select(computer => computer.State).ToArray());
+            var mergedTexts = merged.Select(item => item.Text.Replace(ConflictSuffix, "")).ToList();
+            Assert.All(latestTexts, text => Assert.Contains(text, mergedTexts));
+
+            for (int round = 0; round < 2; round++) ExchangeAll(computers);
+            Assert.All(computers, computer => Assert.Equal(Describe(merged), Describe(computer.Checklist)));
+        }
     }
 
     [Fact]

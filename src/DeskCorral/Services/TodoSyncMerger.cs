@@ -4,6 +4,10 @@ using DeskCorral.Models;
 
 namespace DeskCorral.Services;
 
+/// <param name="RecordedLocalChanges">本次用掉了传入的修改编号，下次要换新编号。</param>
+/// <param name="ChecklistChanged">本机清单被改动，需要保存并刷新界面。</param>
+public sealed record TodoSyncResult(TodoSyncList List, bool RecordedLocalChanges, bool ChecklistChanged);
+
 /// <summary>
 /// 待办同步的合并规则（不接触文件、时钟和界面）。
 /// <see cref="Merge"/> 与顺序无关、可重复执行：冲突的写法全部保留，显示哪一条由 <see cref="ToChecklist"/> 从合并结果推算。
@@ -20,9 +24,24 @@ public static class TodoSyncMerger
         SplitConflicts(list.Items).Where(item => !IsDeleted(item)).Select(ToChecklistItem).ToList();
 
     /// <summary>
+    /// 记录本机修改、合并其他电脑的记录、更新本机清单，三步一次完成。
+    /// 中间不能插入其他操作，否则新收到的待办会被误判为删除，或盖掉刚输入的内容。
+    /// </summary>
+    public static TodoSyncResult Synchronize(
+        TodoSyncList list,
+        List<MemoChecklistItem> checklist,
+        IEnumerable<TodoSyncList> others,
+        TodoSyncStamp stamp)
+    {
+        var recorded = RecordLocalChanges(list, checklist, stamp);
+        var merged = others.Aggregate(recorded, Merge);
+        return new TodoSyncResult(merged, !ReferenceEquals(recorded, list), ApplyTo(checklist, merged));
+    }
+
+    /// <summary>
     /// 比较本机清单和上次的同步记录，把本机的新增、修改和删除记为一次修改。没有变化时返回原对象。
     /// </summary>
-    public static TodoSyncList RecordLocalChanges(
+    private static TodoSyncList RecordLocalChanges(
         TodoSyncList list,
         IReadOnlyList<MemoChecklistItem> checklist,
         TodoSyncStamp stamp)
@@ -63,11 +82,11 @@ public static class TodoSyncMerger
 
     /// <summary>
     /// 首次合并：本机和同步清单里的待办全部保留，不产生删除。
-    /// 内容和完成状态都相同的待办视为同一条，并把 <paramref name="checklist"/> 里的 ID 改成同步清单的 ID。
+    /// 内容和完成状态都相同的待办视为同一条，本机沿用同步清单的 ID。
     /// </summary>
-    public static TodoSyncList Join(
+    public static TodoSyncResult Join(
         TodoSyncList list,
-        IReadOnlyList<MemoChecklistItem> checklist,
+        List<MemoChecklistItem> checklist,
         TodoSyncStamp stamp)
     {
         AdoptMatchingIds(ToChecklist(list), checklist);
@@ -90,18 +109,19 @@ public static class TodoSyncMerger
                 items[index] = JoinItem(items[index], local, stamp);
             }
         }
-        return list with { Items = items };
+        var joined = list with { Items = items };
+        return new TodoSyncResult(joined, RecordedLocalChanges: true, ApplyTo(checklist, joined));
     }
 
     /// <summary>
     /// 让本机清单与合并结果一致：保留本机顺序，新收到的排在末尾。返回是否有改动。
     /// </summary>
-    public static bool ApplyTo(List<MemoChecklistItem> checklist, TodoSyncList list)
+    private static bool ApplyTo(List<MemoChecklistItem> checklist, TodoSyncList list)
     {
         var mergedById = ToChecklist(list).ToDictionary(item => item.Id, StringComparer.Ordinal);
         var syncedIds = list.Items.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
         bool changed = checklist.RemoveAll(local =>
-            !mergedById.ContainsKey(local.Id) && (syncedIds.Contains(local.Id) || !IsBlank(local))) > 0;
+            syncedIds.Contains(local.Id) && !mergedById.ContainsKey(local.Id)) > 0;
 
         foreach (var local in checklist)
         {
@@ -176,9 +196,25 @@ public static class TodoSyncMerger
     private static Dictionary<string, long>[] SeenByFields(TodoSyncItem item) =>
         [item.Content.Seen, item.IsCompleted.Seen, item.IsPinned.Seen, item.Priority.Seen];
 
+    /// <summary>没有内容写法的情况：几台电脑拆分冲突时各留了不同的写法，合并后内容全在拆出的待办里。</summary>
     private static bool IsDeleted(TodoSyncItem item) =>
-        SeenByFields(item).All(seen => seen.All(entry =>
-            entry.Value <= item.DeletedAfterSeeing.GetValueOrDefault(entry.Key)));
+        item.Content.Writes.Count == 0 ||
+        SeenByFields(item).All(seen => seen.All(entry => WasSeenBeforeDeletion(item, entry.Key, entry.Value)));
+
+    private static bool WasSeenBeforeDeletion(TodoSyncItem item, string deviceId, long number) =>
+        number <= item.DeletedAfterSeeing.GetValueOrDefault(deviceId);
+
+    /// <summary>
+    /// 要显示的内容写法：删除之后又有新内容时，只留新内容，不让已删的文字跟着回来；
+    /// 只是勾选等状态有新修改时，恢复删除前的最新内容。
+    /// </summary>
+    private static List<TodoSyncWrite<TodoSyncContent>> VisibleContentWrites(TodoSyncItem item)
+    {
+        var unseen = item.Content.Writes
+            .Where(write => !WasSeenBeforeDeletion(item, write.Stamp.DeviceId, write.Stamp.Number))
+            .ToList();
+        return unseen.Count > 0 ? unseen : item.Content.Writes;
+    }
 
     /// <summary>
     /// 内容有几种写法时，编号最小的留在原待办，其余拆成独立待办。
@@ -192,9 +228,7 @@ public static class TodoSyncMerger
             var item = items[i];
             if (IsDeleted(item)) continue;
 
-            var versions = item.Content.Writes.GroupBy(write => write.Value).ToList();
-            if (versions.Count < 2) continue;
-
+            var versions = VisibleContentWrites(item).GroupBy(write => write.Value).ToList();
             items[i] = item with { Content = item.Content with { Writes = [.. versions[0]] } };
             foreach (var version in versions.Skip(1))
             {
@@ -215,6 +249,9 @@ public static class TodoSyncMerger
 
     private static TodoSyncItem CreateConflictCopy(string itemId, IGrouping<TodoSyncContent, TodoSyncWrite<TodoSyncContent>> version)
     {
+        // 拆出的写法另用一套编号。沿用原编号的话，副本改过或删过后又来同样内容的冲突，会被误认为已经看过而丢掉
+        TodoSyncStamp StampForCopy(TodoSyncStamp stamp) => stamp with { DeviceId = $"{itemId}/{stamp.DeviceId}" };
+
         var content = version.Key;
         if (!content.Text.EndsWith(ConflictSuffix, StringComparison.Ordinal))
             content = content with { Text = content.Text + ConflictSuffix };
@@ -226,9 +263,10 @@ public static class TodoSyncMerger
             Id = Convert.ToHexStringLower(SHA256.HashData(identity))[..32],
             Content = new TodoSyncField<TodoSyncContent>
             {
-                Writes = version.Select(write => write with { Value = content }).ToList(),
-                Seen = version.GroupBy(write => write.Stamp.DeviceId)
-                    .ToDictionary(group => group.Key, group => group.Max(write => write.Stamp.Number))
+                Writes = version.Select(write => new TodoSyncWrite<TodoSyncContent>(StampForCopy(write.Stamp), content)).ToList(),
+                Seen = version.Select(write => StampForCopy(write.Stamp))
+                    .GroupBy(stamp => stamp.DeviceId)
+                    .ToDictionary(group => group.Key, group => group.Max(stamp => stamp.Number))
             }
         };
     }
