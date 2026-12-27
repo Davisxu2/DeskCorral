@@ -9,7 +9,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>DeskCorral</AssemblyName>
     <RootNamespace>DeskCorral</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <!-- 常驻桌面工具优先低内存工作站 GC，并及时把空闲虚拟内存归还系统 -->

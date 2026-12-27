@@ -5,7 +5,7 @@
 ; 3. 卸载时自动执行 DeskCorral.exe --uninstall-cleanup，确保 100% 恢复桌面图标并保留用户配置。
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.0"
 #endif
 
 #ifndef PublishDir

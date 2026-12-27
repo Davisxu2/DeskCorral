@@ -385,7 +385,7 @@ public sealed class JsonRpcError
 public sealed class McpServerInfo
 {
     public string Name { get; set; } = "deskcorral";
-    public string Version { get; set; } = "1.0.0";
+    public string Version { get; set; } = typeof(McpServerInfo).Assembly.GetName().Version!.ToString(3);
 }
 
 public sealed class McpToolsCapability
