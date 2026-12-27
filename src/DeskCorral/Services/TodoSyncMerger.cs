@@ -1,0 +1,320 @@
+using System.Security.Cryptography;
+using System.Text;
+using DeskCorral.Models;
+
+namespace DeskCorral.Services;
+
+/// <summary>
+/// 待办同步的合并规则（不接触文件、时钟和界面）。
+/// <see cref="Merge"/> 与顺序无关、可重复执行：冲突的写法全部保留，显示哪一条由 <see cref="ToChecklist"/> 从合并结果推算。
+/// </summary>
+public static class TodoSyncMerger
+{
+    public const string ConflictSuffix = "（同步冲突）";
+
+    public static TodoSyncList Merge(TodoSyncList first, TodoSyncList second) =>
+        first with { Items = MergeItems(first.Items, second.Items) };
+
+    /// <summary>合并结果对应的待办清单；内容有冲突的待办会多出带 <see cref="ConflictSuffix"/> 的条目。</summary>
+    public static List<MemoChecklistItem> ToChecklist(TodoSyncList list) =>
+        SplitConflicts(list.Items).Where(item => !IsDeleted(item)).Select(ToChecklistItem).ToList();
+
+    /// <summary>
+    /// 比较本机清单和上次的同步记录，把本机的新增、修改和删除记为一次修改。没有变化时返回原对象。
+    /// </summary>
+    public static TodoSyncList RecordLocalChanges(
+        TodoSyncList list,
+        IReadOnlyList<MemoChecklistItem> checklist,
+        TodoSyncStamp stamp)
+    {
+        var items = SplitConflicts(list.Items);
+        bool changed = false;
+
+        foreach (var local in checklist)
+        {
+            int index = items.FindIndex(item => item.Id == local.Id);
+            if (index < 0)
+            {
+                if (IsBlank(local)) continue;
+                items.Add(WriteDifferences(new TodoSyncItem { Id = local.Id }, local, stamp));
+                changed = true;
+                continue;
+            }
+
+            var updated = WriteDifferences(items[index], local, stamp);
+            if (ReferenceEquals(updated, items[index])) continue;
+            items[index] = updated;
+            changed = true;
+        }
+
+        var localIds = checklist.Select(local => local.Id).ToHashSet(StringComparer.Ordinal);
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (localIds.Contains(items[i].Id) || IsDeleted(items[i])) continue;
+            items[i] = items[i] with
+            {
+                DeletedAfterSeeing = SeenByFields(items[i]).Aggregate(items[i].DeletedAfterSeeing, MergeSeen)
+            };
+            changed = true;
+        }
+
+        return changed ? list with { Items = items } : list;
+    }
+
+    /// <summary>
+    /// 首次合并：本机和同步清单里的待办全部保留，不产生删除。
+    /// 内容和完成状态都相同的待办视为同一条，并把 <paramref name="checklist"/> 里的 ID 改成同步清单的 ID。
+    /// </summary>
+    public static TodoSyncList Join(
+        TodoSyncList list,
+        IReadOnlyList<MemoChecklistItem> checklist,
+        TodoSyncStamp stamp)
+    {
+        AdoptMatchingIds(ToChecklist(list), checklist);
+
+        var items = SplitConflicts(list.Items);
+        foreach (var local in checklist)
+        {
+            int index = items.FindIndex(item => item.Id == local.Id);
+            if (index < 0)
+            {
+                if (!IsBlank(local))
+                    items.Add(WriteDifferences(new TodoSyncItem { Id = local.Id }, local, stamp));
+            }
+            else if (IsDeleted(items[index]))
+            {
+                items[index] = WriteDifferences(items[index], local, stamp);
+            }
+            else
+            {
+                items[index] = JoinItem(items[index], local, stamp);
+            }
+        }
+        return list with { Items = items };
+    }
+
+    /// <summary>
+    /// 让本机清单与合并结果一致：保留本机顺序，新收到的排在末尾。返回是否有改动。
+    /// </summary>
+    public static bool ApplyTo(List<MemoChecklistItem> checklist, TodoSyncList list)
+    {
+        var mergedById = ToChecklist(list).ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var syncedIds = list.Items.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        bool changed = checklist.RemoveAll(local =>
+            !mergedById.ContainsKey(local.Id) && (syncedIds.Contains(local.Id) || !IsBlank(local))) > 0;
+
+        foreach (var local in checklist)
+        {
+            if (!mergedById.Remove(local.Id, out var merged) || HasSameValues(local, merged)) continue;
+
+            // “是否已提醒”由各台电脑自己记，只有提醒时间变了才重新提醒
+            if (local.ReminderAt != merged.ReminderAt)
+                local.ReminderNotified = false;
+            local.Text = merged.Text;
+            local.DueDate = merged.DueDate;
+            local.ReminderAt = merged.ReminderAt;
+            local.IsCompleted = merged.IsCompleted;
+            local.IsPinned = merged.IsPinned;
+            local.Priority = merged.Priority;
+            changed = true;
+        }
+
+        checklist.AddRange(mergedById.Values);
+        return changed || mergedById.Count > 0;
+    }
+
+    private static List<TodoSyncItem> MergeItems(IEnumerable<TodoSyncItem> first, IEnumerable<TodoSyncItem> second)
+    {
+        var merged = first.ToList();
+        var indexById = merged.Select((item, index) => (item.Id, index))
+            .ToDictionary(entry => entry.Id, entry => entry.index, StringComparer.Ordinal);
+        foreach (var item in second)
+        {
+            if (indexById.TryGetValue(item.Id, out int index))
+                merged[index] = MergeItem(merged[index], item);
+            else
+                merged.Add(item);
+        }
+        return merged;
+    }
+
+    private static TodoSyncItem MergeItem(TodoSyncItem first, TodoSyncItem second) => new()
+    {
+        Id = first.Id,
+        Content = MergeField(first.Content, second.Content),
+        IsCompleted = MergeField(first.IsCompleted, second.IsCompleted),
+        IsPinned = MergeField(first.IsPinned, second.IsPinned),
+        Priority = MergeField(first.Priority, second.Priority),
+        DeletedAfterSeeing = MergeSeen(first.DeletedAfterSeeing, second.DeletedAfterSeeing)
+    };
+
+    /// <summary>对方看过却没有保留的写法，就是对方已经替换掉的旧值；其余写法都留下。</summary>
+    private static TodoSyncField<T> MergeField<T>(TodoSyncField<T> first, TodoSyncField<T> second) => new()
+    {
+        Writes = KeepWritesNotReplacedBy(first, second)
+            .Concat(KeepWritesNotReplacedBy(second, first))
+            .DistinctBy(write => write.Stamp)
+            .OrderBy(write => write.Stamp.DeviceId, StringComparer.Ordinal)
+            .ThenBy(write => write.Stamp.Number)
+            .ToList(),
+        Seen = MergeSeen(first.Seen, second.Seen)
+    };
+
+    private static IEnumerable<TodoSyncWrite<T>> KeepWritesNotReplacedBy<T>(TodoSyncField<T> source, TodoSyncField<T> other) =>
+        source.Writes.Where(write =>
+            write.Stamp.Number > other.Seen.GetValueOrDefault(write.Stamp.DeviceId) ||
+            other.Writes.Any(kept => kept.Stamp == write.Stamp));
+
+    private static Dictionary<string, long> MergeSeen(Dictionary<string, long> first, Dictionary<string, long> second)
+    {
+        var merged = new Dictionary<string, long>(first);
+        foreach (var (deviceId, number) in second)
+            merged[deviceId] = Math.Max(number, merged.GetValueOrDefault(deviceId));
+        return merged;
+    }
+
+    private static Dictionary<string, long>[] SeenByFields(TodoSyncItem item) =>
+        [item.Content.Seen, item.IsCompleted.Seen, item.IsPinned.Seen, item.Priority.Seen];
+
+    private static bool IsDeleted(TodoSyncItem item) =>
+        SeenByFields(item).All(seen => seen.All(entry =>
+            entry.Value <= item.DeletedAfterSeeing.GetValueOrDefault(entry.Key)));
+
+    /// <summary>
+    /// 内容有几种写法时，编号最小的留在原待办，其余拆成独立待办。
+    /// 新待办的 ID 由原 ID 和内容算出，各台电脑拆出的是同一条，不会越合并越多。
+    /// </summary>
+    private static List<TodoSyncItem> SplitConflicts(IEnumerable<TodoSyncItem> source)
+    {
+        var items = source.ToList();
+        for (int i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (IsDeleted(item)) continue;
+
+            var versions = item.Content.Writes.GroupBy(write => write.Value).ToList();
+            if (versions.Count < 2) continue;
+
+            items[i] = item with { Content = item.Content with { Writes = [.. versions[0]] } };
+            foreach (var version in versions.Skip(1))
+            {
+                var copy = CreateConflictCopy(item.Id, version);
+                int existing = items.FindIndex(other => other.Id == copy.Id);
+                if (existing < 0)
+                {
+                    items.Add(copy);
+                    continue;
+                }
+                items[existing] = MergeItem(items[existing], copy);
+                // 前面已检查过的条目可能因此出现新冲突，退回去重新拆分
+                i = Math.Min(i, existing - 1);
+            }
+        }
+        return items;
+    }
+
+    private static TodoSyncItem CreateConflictCopy(string itemId, IGrouping<TodoSyncContent, TodoSyncWrite<TodoSyncContent>> version)
+    {
+        var content = version.Key;
+        if (!content.Text.EndsWith(ConflictSuffix, StringComparison.Ordinal))
+            content = content with { Text = content.Text + ConflictSuffix };
+
+        byte[] identity = Encoding.UTF8.GetBytes(
+            string.Join('\u001F', itemId, content.Text, content.DueDate, content.ReminderAt));
+        return new TodoSyncItem
+        {
+            Id = Convert.ToHexStringLower(SHA256.HashData(identity))[..32],
+            Content = new TodoSyncField<TodoSyncContent>
+            {
+                Writes = version.Select(write => write with { Value = content }).ToList(),
+                Seen = version.GroupBy(write => write.Stamp.DeviceId)
+                    .ToDictionary(group => group.Key, group => group.Max(write => write.Stamp.Number))
+            }
+        };
+    }
+
+    private static void AdoptMatchingIds(List<MemoChecklistItem> merged, IReadOnlyList<MemoChecklistItem> checklist)
+    {
+        var localIds = checklist.Select(local => local.Id).ToHashSet(StringComparer.Ordinal);
+        var unmatched = merged.Where(item => !localIds.Contains(item.Id)).ToList();
+        var mergedIds = merged.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var local in checklist.Where(local => !mergedIds.Contains(local.Id)))
+        {
+            var match = unmatched.Find(item =>
+                ContentOf(item) == ContentOf(local) && item.IsCompleted == local.IsCompleted);
+            if (match == null) continue;
+            local.Id = match.Id;
+            unmatched.Remove(match);
+        }
+    }
+
+    /// <summary>同一条待办在两边都有、但不知道谁先谁后：内容不同就都留，状态取不容易漏办的一边。</summary>
+    private static TodoSyncItem JoinItem(TodoSyncItem item, MemoChecklistItem local, TodoSyncStamp stamp)
+    {
+        var current = ToChecklistItem(item);
+        if (ContentOf(current) != ContentOf(local))
+        {
+            item = item with
+            {
+                Content = MergeField(item.Content, Write(new TodoSyncField<TodoSyncContent>(), ContentOf(local), stamp))
+            };
+        }
+        if (current.IsCompleted && !local.IsCompleted)
+            item = item with { IsCompleted = Write(item.IsCompleted, false, stamp) };
+        if (!current.IsPinned && local.IsPinned)
+            item = item with { IsPinned = Write(item.IsPinned, true, stamp) };
+        if (current.Priority < local.Priority)
+            item = item with { Priority = Write(item.Priority, local.Priority, stamp) };
+        return item;
+    }
+
+    private static TodoSyncItem WriteDifferences(TodoSyncItem item, MemoChecklistItem local, TodoSyncStamp stamp)
+    {
+        // 已删除的待办重新出现在本机时，内容没变也要记一次修改，否则仍会被当成已删除
+        bool isNewOrDeleted = IsDeleted(item);
+        var current = ToChecklistItem(item);
+        if (isNewOrDeleted || ContentOf(current) != ContentOf(local))
+            item = item with { Content = Write(item.Content, ContentOf(local), stamp) };
+        if (current.IsCompleted != local.IsCompleted)
+            item = item with { IsCompleted = Write(item.IsCompleted, local.IsCompleted, stamp) };
+        if (current.IsPinned != local.IsPinned)
+            item = item with { IsPinned = Write(item.IsPinned, local.IsPinned, stamp) };
+        if (current.Priority != local.Priority)
+            item = item with { Priority = Write(item.Priority, local.Priority, stamp) };
+        return item;
+    }
+
+    private static TodoSyncField<T> Write<T>(TodoSyncField<T> field, T value, TodoSyncStamp stamp) => new()
+    {
+        Writes = [new(stamp, value)],
+        Seen = MergeSeen(field.Seen, new Dictionary<string, long> { [stamp.DeviceId] = stamp.Number })
+    };
+
+    private static MemoChecklistItem ToChecklistItem(TodoSyncItem item)
+    {
+        var content = item.Content.Writes.FirstOrDefault()?.Value;
+        return new MemoChecklistItem
+        {
+            Id = item.Id,
+            Text = content?.Text ?? string.Empty,
+            DueDate = content?.DueDate,
+            ReminderAt = content?.ReminderAt,
+            // 状态冲突时取不容易漏办的一边：未完成、置顶、较高优先级
+            IsCompleted = item.IsCompleted.Writes.Count > 0 && item.IsCompleted.Writes.All(write => write.Value),
+            IsPinned = item.IsPinned.Writes.Any(write => write.Value),
+            Priority = item.Priority.Writes.Select(write => write.Value).DefaultIfEmpty().Max()
+        };
+    }
+
+    private static TodoSyncContent ContentOf(MemoChecklistItem item) => new(item.Text, item.DueDate, item.ReminderAt);
+
+    private static bool HasSameValues(MemoChecklistItem first, MemoChecklistItem second) =>
+        ContentOf(first) == ContentOf(second) &&
+        first.IsCompleted == second.IsCompleted &&
+        first.IsPinned == second.IsPinned &&
+        first.Priority == second.Priority;
+
+    /// <summary>刚按回车新建、还没输入文字的行不参加同步，只留在本机。</summary>
+    private static bool IsBlank(MemoChecklistItem local) => string.IsNullOrWhiteSpace(local.Text);
+}
