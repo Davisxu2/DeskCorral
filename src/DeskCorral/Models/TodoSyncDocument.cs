@@ -47,3 +47,18 @@ public sealed record TodoSyncList
 
     public List<TodoSyncItem> Items { get; init; } = [];
 }
+
+/// <summary>一台电脑的全部同步记录：既是它在网盘文件夹里的文件内容，也是它本机的同步记录。</summary>
+public sealed record TodoSyncDocument
+{
+    public required string DeviceId { get; init; }
+    public required string DeviceName { get; init; }
+
+    /// <summary>这台电脑用过的最大修改编号。</summary>
+    public long LastStampNumber { get; init; }
+
+    public List<TodoSyncList> Lists { get; init; } = [];
+}
+
+/// <summary>和某一次保存的 config.json 对应的同步记录，用 <see cref="AppSettings.TodoSyncRevision"/> 配对。</summary>
+public sealed record TodoSyncStateVersion(string Revision, TodoSyncDocument Document);

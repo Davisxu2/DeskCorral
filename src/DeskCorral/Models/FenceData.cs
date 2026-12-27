@@ -179,6 +179,11 @@ public sealed class FenceData
     public List<MemoChecklistItem> MemoChecklist { get; set; } = [];
 
     /// <summary>
+    /// 参加同步的清单 ID；null 表示这份待办只留在本机
+    /// </summary>
+    public string? TodoSyncListId { get; set; }
+
+    /// <summary>
     /// 待办清单模式下是否自动将已完成项沉底
     /// </summary>
     public bool MemoAutoSortCompletedToBottom { get; set; } = true;

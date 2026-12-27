@@ -23,6 +23,10 @@ public static class TodoSyncMerger
     public static List<MemoChecklistItem> ToChecklist(TodoSyncList list) =>
         SplitConflicts(list.Items).Where(item => !IsDeleted(item)).Select(ToChecklistItem).ToList();
 
+    /// <summary>这份清单里出现过的、指定电脑的最大修改编号。</summary>
+    public static long HighestNumberOf(TodoSyncList list, string deviceId) =>
+        list.Items.SelectMany(SeenByFields).Select(seen => seen.GetValueOrDefault(deviceId)).DefaultIfEmpty().Max();
+
     /// <summary>
     /// 记录本机修改、合并其他电脑的记录、更新本机清单，三步一次完成。
     /// 中间不能插入其他操作，否则新收到的待办会被误判为删除，或盖掉刚输入的内容。

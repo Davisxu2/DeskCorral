@@ -239,6 +239,16 @@ public sealed class AppSettings
     /// </summary>
     public GoogleCalendarSettings GoogleCalendar { get; set; } = new();
 
+    /// <summary>
+    /// 待办同步使用的网盘文件夹；null 表示没有开启同步
+    /// </summary>
+    public string? TodoSyncFolder { get; set; }
+
+    /// <summary>
+    /// 当前待办内容对应哪一版同步记录。中断后重启时，据此判断上次的合并结果是否已经保存
+    /// </summary>
+    public string? TodoSyncRevision { get; set; }
+
     public List<FenceData> Fences { get; set; } = [];
     public List<AutoRule> Rules { get; set; } = [];
 
