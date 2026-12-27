@@ -20,7 +20,7 @@ public sealed class TodoSyncServiceTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    private enum Interruption { None, BeforeSavingTodos, AfterSavingTodos, BeforeUpload }
+    private enum Interruption { None, BeforeSavingTodos, AfterSavingTodos, WhileCleaningState, BeforeUpload }
 
     private sealed class Computer
     {
@@ -29,6 +29,7 @@ public sealed class TodoSyncServiceTests : IDisposable
         private readonly string _configDirectory;
         private readonly ConfigFileStore _config;
         private TodoSyncService _service = null!;
+        private FileStream? _lockedState;
 
         public Computer(string root, string cloudFolder, string deviceName, string? copiedFrom = null)
         {
@@ -46,7 +47,7 @@ public sealed class TodoSyncServiceTests : IDisposable
             {
                 _config.SaveNow(new AppSettings
                 {
-                    Fences = [new FenceData { Title = "今日待办", Kind = FenceKind.Memo, MemoMode = MemoMode.Checklist, TodoSyncListId = ListId }]
+                    Fences = [new FenceData { Title = "今日待办", Kind = FenceKind.Memo, MemoMode = MemoMode.Checklist, TodoSyncLink = new TodoSyncLink { ListId = ListId } }]
                 });
             }
             Restart();
@@ -63,10 +64,22 @@ public sealed class TodoSyncServiceTests : IDisposable
         /// <summary>只从磁盘恢复，相当于断电后重新启动。</summary>
         public void Restart()
         {
-            Interruption = Interruption.None;
+            StopInterrupting();
             Settings = _config.Load();
             _service = new TodoSyncService(new TodoSyncStore(_configDirectory), _deviceName, Save, BackUp);
         }
+
+        public void StopInterrupting()
+        {
+            Interruption = Interruption.None;
+            _lockedState?.Dispose();
+        }
+
+        public void SaveConfig() => _config.SaveNow(Settings);
+
+        public void TurnOffSync() => _service.TurnOff(Settings);
+
+        public void LinkAgain() => Fence.TodoSyncLink = new TodoSyncLink { ListId = ListId };
 
         /// <summary>相当于主程序没开时由 MCP 直接改 config.json。</summary>
         public void ChangeOffline(IpcCommandRequest request)
@@ -92,6 +105,8 @@ public sealed class TodoSyncServiceTests : IDisposable
         {
             if (Interruption == Interruption.BeforeSavingTodos) throw new IOException("模拟中断");
             _config.SaveNow(settings);
+            if (Interruption == Interruption.WhileCleaningState)
+                _lockedState = new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (Interruption == Interruption.AfterSavingTodos) throw new IOException("模拟中断");
         }
 
@@ -240,6 +255,7 @@ public sealed class TodoSyncServiceTests : IDisposable
     [Theory]
     [InlineData("BeforeSavingTodos")]
     [InlineData("AfterSavingTodos")]
+    [InlineData("WhileCleaningState")]
     [InlineData("BeforeUpload")]
     public void InterruptedAnywhere_LosesNothingAndAddsNothing(string interruption)
     {
@@ -277,7 +293,7 @@ public sealed class TodoSyncServiceTests : IDisposable
         Assert.Throws<IOException>(() => home.Sync());
         Assert.Equal(["交周报", "家里新增"], home.Texts);
 
-        home.Interruption = Interruption.None;
+        home.StopInterrupting();
         home.Sync();
         Assert.Equal(["交周报", "家里新增", "办公室新增"], home.Texts);
     }
@@ -431,14 +447,124 @@ public sealed class TodoSyncServiceTests : IDisposable
     }
 
     [Fact]
-    public void DeletedMemoOrResetConfig_DoesNotDeleteTodosElsewhere()
+    public void CleaningStateFails_StillReportsTheChangedFence()
     {
         var (office, home) = ComputersSharing("交周报");
-        home.Settings.Fences.Clear();
+        office.Add("办公室新增");
+        office.Sync();
+        home.Interruption = Interruption.WhileCleaningState;
+
+        Assert.Equal([home.Fence.Id], home.Sync());
+        Assert.Equal(["交周报", "办公室新增"], home.Texts);
+
+        home.StopInterrupting();
+        home.Add("家里新增");
+        SyncAll(home, office);
+        Assert.Equal(["交周报", "办公室新增", "家里新增"], office.Texts);
+    }
+
+    [Theory]
+    [InlineData("BeforeSavingTodos")]
+    [InlineData("AfterSavingTodos")]
+    [InlineData("WhileCleaningState")]
+    [InlineData("BeforeUpload")]
+    public void FirstJoinInterrupted_LosesNothingAndAddsNothing(string interruption)
+    {
+        var office = CreateComputer("office");
+        office.Add("交周报");
+        office.Add("订会议室");
+        office.Sync();
+        var home = CreateComputer("home");
+        home.Add("交周报");
+        home.Add("买牛奶");
+        home.SaveConfig();
+        home.Interruption = Enum.Parse<Interruption>(interruption);
+        try { home.Sync(); } catch (IOException) { }
+
+        home.Restart();
+        SyncAll(home, office);
+
+        Assert.Equal(Sorted(["交周报", "订会议室", "买牛奶"]), Sorted(home.Texts));
+        Assert.Equal(Sorted(home.Texts), Sorted(office.Texts));
+    }
+
+    /// <summary>退出后本机待办随意增删，重新加入都不能删掉其他电脑的待办。</summary>
+    [Theory]
+    [InlineData("deleteMemo")]
+    [InlineData("deleteMemoBetweenSyncs")]
+    [InlineData("leaveList")]
+    [InlineData("turnOff")]
+    [InlineData("resetConfig")]
+    [InlineData("oldVersionDroppedSyncSettings")]
+    public void LeavingAndJoiningAgain_NeverDeletesTodosElsewhere(string wayOfLeaving)
+    {
+        var (office, home) = ComputersSharing("交周报", "订会议室", "买牛奶");
+        bool syncsWhileAway = wayOfLeaving != "deleteMemoBetweenSyncs";
+        switch (wayOfLeaving)
+        {
+            case "leaveList":
+                home.Fence.TodoSyncLink = null;
+                break;
+            case "turnOff":
+                home.TurnOffSync();
+                break;
+            case "resetConfig" or "oldVersionDroppedSyncSettings":
+                if (wayOfLeaving == "resetConfig") home.Settings.Fences[0] = NewMemo();
+                home.Fence.TodoSyncLink = null;
+                home.Settings.TodoSyncRevision = null;
+                home.SaveConfig();
+                home.Restart();
+                break;
+            default:
+                home.Settings.Fences[0] = NewMemo();
+                break;
+        }
+        home.Fence.MemoChecklist.Clear();
+        if (syncsWhileAway) SyncAll(home, office);
+        Assert.Equal(3, office.Texts.Length);
+
+        home.Add("回来后新增");
+        home.LinkAgain();
+        SyncAll(home, office);
+
+        Assert.Equal(Sorted(["交周报", "订会议室", "买牛奶", "回来后新增"]), Sorted(office.Texts));
+        Assert.Equal(Sorted(office.Texts), Sorted(home.Texts));
+        Assert.Equal(2, home.BackupCount);
+
+        static FenceData NewMemo() => new() { Title = "新便签", Kind = FenceKind.Memo, MemoMode = MemoMode.Checklist };
+    }
+
+    [Fact]
+    public void SecondMemoTakingOverTheSameList_JoinsInsteadOfDeleting()
+    {
+        var (office, home) = ComputersSharing("交周报");
+        home.Settings.Fences.Add(new FenceData
+        {
+            Title = "第二个便签",
+            Kind = FenceKind.Memo,
+            MemoMode = MemoMode.Checklist,
+            MemoChecklist = [new MemoChecklistItem { Text = "买牛奶" }],
+            TodoSyncLink = new TodoSyncLink { ListId = ListId }
+        });
         home.Sync();
+        home.Settings.Fences.RemoveAt(0);
+        SyncAll(home, office);
+
+        Assert.Equal(Sorted(["交周报", "买牛奶"]), Sorted(office.Texts));
+    }
+
+    [Fact]
+    public void LeavingBeforeOthersReceivedTheLastChange_StillDeliversIt()
+    {
+        var (office, home) = ComputersSharing("交周报");
+        home.Add("退出前新增");
+        home.Sync();
+        home.Fence.TodoSyncLink = null;
+        home.Sync();
+
         office.Sync();
 
-        Assert.Equal(["交周报"], office.Texts);
+        Assert.Equal(["交周报", "退出前新增"], office.Texts);
     }
 
     [Fact]

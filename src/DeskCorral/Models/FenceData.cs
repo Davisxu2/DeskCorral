@@ -47,6 +47,19 @@ public enum FenceDockEdge
 }
 
 /// <summary>
+/// 备忘录与同步清单的关联。退出后再加入时要换新对象，重新按首次合并处理
+/// </summary>
+public sealed class TodoSyncLink
+{
+    public required string ListId { get; init; }
+
+    /// <summary>
+    /// 是否已完成首次合并。没完成时，本机没有的待办不能当成已删除
+    /// </summary>
+    public bool IsJoined { get; set; }
+}
+
+/// <summary>
 /// 单个桌面围栏的持久化数据结构
 /// </summary>
 public sealed class FenceData
@@ -179,9 +192,9 @@ public sealed class FenceData
     public List<MemoChecklistItem> MemoChecklist { get; set; } = [];
 
     /// <summary>
-    /// 参加同步的清单 ID；null 表示这份待办只留在本机
+    /// 参加的同步清单；null 表示这份待办只留在本机
     /// </summary>
-    public string? TodoSyncListId { get; set; }
+    public TodoSyncLink? TodoSyncLink { get; set; }
 
     /// <summary>
     /// 待办清单模式下是否自动将已完成项沉底

@@ -22,7 +22,7 @@ public sealed record TodoSyncFile(string FileName, TodoSyncDocument Document, st
 /// <summary>某一时刻网盘文件夹里的内容。</summary>
 /// <param name="UnreadableFiles">只同步了一半、被占用或已损坏的文件名；这些文件整份不用。</param>
 /// <param name="HasNewerFormat">有文件来自更新版本的 DeskCorral，本版本不能参与同步。</param>
-public sealed record TodoSyncFolder(
+public sealed record TodoSyncFolderContent(
     IReadOnlyList<TodoSyncFile> Files,
     IReadOnlyList<string> UnreadableFiles,
     bool HasNewerFormat);
@@ -62,7 +62,7 @@ public sealed class TodoSyncStore(string configDirectory)
             JsonSerializer.SerializeToUtf8Bytes(versions, TodoSyncJsonContext.Default.ListTodoSyncStateVersion));
 
     /// <summary>读取文件夹里所有电脑的文件，包括网盘生成的冲突副本。文件夹不存在时抛出异常，不当成清空。</summary>
-    public static TodoSyncFolder ReadFolder(string folderPath)
+    public static TodoSyncFolderContent ReadFolder(string folderPath)
     {
         var files = new List<TodoSyncFile>();
         var unreadableFiles = new List<string>();
@@ -86,7 +86,8 @@ public sealed class TodoSyncStore(string configDirectory)
                     unreadableFiles.Add(fileName);
                     continue;
                 }
-                var document = JsonSerializer.Deserialize(documentJson, TodoSyncJsonContext.Default.TodoSyncDocument)!;
+                var document = JsonSerializer.Deserialize(documentJson, TodoSyncJsonContext.Default.TodoSyncDocument)
+                    ?? throw new JsonException("同步记录为空");
                 files.Add(new TodoSyncFile(fileName, document, documentJson));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
@@ -95,7 +96,7 @@ public sealed class TodoSyncStore(string configDirectory)
                 unreadableFiles.Add(fileName);
             }
         }
-        return new TodoSyncFolder(files, unreadableFiles, hasNewerFormat);
+        return new TodoSyncFolderContent(files, unreadableFiles, hasNewerFormat);
     }
 
     /// <summary>写入本机自己的文件：先写临时文件再替换，其他电脑不会读到写了一半的内容。</summary>
