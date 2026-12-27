@@ -36,6 +36,8 @@ public sealed record TodoSyncItem
     /// 删除后各字段的内容不清除，这样恢复时总能得到最新内容。
     /// </summary>
     public Dictionary<string, long> DeletedAfterSeeing { get; init; } = [];
+    // 还原电脑后编号可能复用，删除只覆盖确实见过的写法。
+    public List<TodoSyncWrite<TodoSyncContent>> DeletedContent { get; init; } = [];
 }
 
 public sealed record TodoSyncList

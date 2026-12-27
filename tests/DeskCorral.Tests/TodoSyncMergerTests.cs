@@ -501,6 +501,43 @@ public sealed class TodoSyncMergerTests
     }
 
     [Fact]
+    public void Join_KeepsContentRestoredByConcurrentPin()
+    {
+        var (office, home, _) = ComputersSharingOneTodo();
+        office.Delete("T1");
+        home["T1"].IsPinned = true;
+        foreach (var order in Orders([office.Publish(), home.Publish()]))
+        {
+            var laptop = new Computer("laptop");
+            laptop.Add("T1", "乙");
+            laptop.Join(order.Aggregate(TodoSyncMerger.Merge));
+            laptop.Receive(order);
+            laptop.Receive(order);
+            Assert.Equal(2, laptop.Checklist.Count);
+            Assert.Contains(laptop.Checklist, item => item.Text.StartsWith("给李工发报价单"));
+            Assert.Contains(laptop.Checklist, item => item.Text.StartsWith("乙"));
+        }
+    }
+
+    [Fact]
+    public void ReusedStamp_DeletionOnlyCoversTheVersionSeen()
+    {
+        var office = new Computer("office");
+        var restored = new Computer("office");
+        office.Add("T1", "甲");
+        office.Publish();
+        office.Delete("T1");
+        restored.Add("T1", "乙");
+        foreach (var order in Orders([office.Publish(), restored.Publish()]))
+        {
+            var home = new Computer("home");
+            home.Receive(order);
+            home.Receive(order);
+            Assert.Equal("乙", Assert.Single(home.Checklist).Text);
+        }
+    }
+
+    [Fact]
     public void ReusedStamp_PreservesBothVersionsInEitherOrder()
     {
         var first = new Computer("office");

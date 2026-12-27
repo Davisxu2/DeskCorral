@@ -76,7 +76,8 @@ public static class TodoSyncMerger
             if (localIds.Contains(items[i].Id) || IsDeleted(items[i])) continue;
             items[i] = items[i] with
             {
-                DeletedAfterSeeing = SeenByFields(items[i]).Aggregate(items[i].DeletedAfterSeeing, MergeSeen)
+                DeletedAfterSeeing = SeenByFields(items[i]).Aggregate(items[i].DeletedAfterSeeing, MergeSeen),
+                DeletedContent = items[i].Content.Writes
             };
             changed = true;
         }
@@ -177,7 +178,8 @@ public static class TodoSyncMerger
             IsCompleted = MergeField(first.IsCompleted, second.IsCompleted),
             IsPinned = MergeField(first.IsPinned, second.IsPinned),
             Priority = MergeField(first.Priority, second.Priority),
-            DeletedAfterSeeing = MergeSeen(first.DeletedAfterSeeing, second.DeletedAfterSeeing)
+            DeletedAfterSeeing = MergeSeen(first.DeletedAfterSeeing, second.DeletedAfterSeeing),
+            DeletedContent = first.DeletedContent.Union(second.DeletedContent).Where(content.Writes.Contains).ToList()
         };
     }
 
@@ -219,7 +221,7 @@ public static class TodoSyncMerger
     /// <summary>删除后没有新修改才算已删除；已拆成独立待办的新内容由副本保留，不会让原待办恢复。</summary>
     private static bool IsDeleted(TodoSyncItem item) =>
         item.DeletedAfterSeeing.Count > 0 &&
-        RemainingContent(item).All(write => WasSeenBeforeDeletion(item, write.Stamp.DeviceId, write.Stamp.Number)) &&
+        RemainingContent(item).All(item.DeletedContent.Contains) &&
         SeenByStatusFields(item).All(seen => seen.All(entry => WasSeenBeforeDeletion(item, entry.Key, entry.Value)));
 
     private static bool WasSeenBeforeDeletion(TodoSyncItem item, string deviceId, long number) =>
@@ -241,9 +243,7 @@ public static class TodoSyncMerger
     private static List<TodoSyncWrite<TodoSyncContent>> VisibleContent(TodoSyncItem item)
     {
         var remaining = RemainingContent(item);
-        var writtenAfterDeletion = remaining
-            .Where(write => !WasSeenBeforeDeletion(item, write.Stamp.DeviceId, write.Stamp.Number))
-            .ToList();
+        var writtenAfterDeletion = remaining.Except(item.DeletedContent).ToList();
         return writtenAfterDeletion.Count > 0 ? writtenAfterDeletion : remaining;
     }
 
@@ -332,6 +332,9 @@ public static class TodoSyncMerger
         var current = ToChecklistItem(item);
         if (ContentOf(current) != ContentOf(local))
         {
+            // 并发置顶等操作可能使已删内容重新可见。首次加入时把这份可见内容也作为新写法保留。
+            if (RemainingContent(item).All(item.DeletedContent.Contains))
+                item = item with { Content = Write(item.Content, ContentOf(current), stamp), ContentSplitIntoCopies = [] };
             item = item with
             {
                 // 同一台电脑退出后再加入，新编号也不代表看过旧内容。
