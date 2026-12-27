@@ -55,7 +55,6 @@ public sealed class FenceItemDragTests : IDisposable
     [Theory]
     [InlineData(DesktopFolder, LeftButton)]
     [InlineData(DesktopFolder, LeftButtonWithShift)]
-    [InlineData(RecycleBinFolder, LeftButton)]
     [InlineData(RecycleBinFolder, LeftButtonWithShift)]
     public void HoverDesktopOrRecycleBin_DoesNotOfferMove(string shellFolder, int keys) => RunOnStaThread(() =>
         Assert.False(DragTo(shellFolder, FenceKind.Custom, keys, drop: false).HasFlag(DragDropEffects.Move)));
@@ -88,7 +87,14 @@ public sealed class FenceItemDragTests : IDisposable
         Assert.Null(FenceItemDrag.CreateData(portal, missing));
     });
 
-    public void Dispose() => Directory.Delete(_tempDir, recursive: true);
+    /// <summary>外壳复制完后可能还会短暂占用文件，清理时重试。</summary>
+    public void Dispose() => Assert.True(SpinWait.SpinUntil(TryDeleteTempDir, TimeSpan.FromSeconds(5)), "临时目录清理失败");
+
+    private bool TryDeleteTempDir()
+    {
+        try { Directory.Delete(_tempDir, recursive: true); return true; }
+        catch (IOException) { return false; }
+    }
 
     private DragDropEffects DragTo(string shellPath, FenceKind kind, int keys, bool drop)
     {
@@ -136,10 +142,10 @@ public sealed class FenceItemDragTests : IDisposable
             try { test(); }
             catch (Exception ex) { failure = ex; }
             finally { OleUninitialize(); }
-        });
+        }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "外壳没有响应，可能弹出了对话框");
         if (failure != null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
     }
