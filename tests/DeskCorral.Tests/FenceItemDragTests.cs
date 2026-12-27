@@ -93,7 +93,7 @@ public sealed class FenceItemDragTests : IDisposable
     private bool TryDeleteTempDir()
     {
         try { Directory.Delete(_tempDir, recursive: true); return true; }
-        catch (IOException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private DragDropEffects DragTo(string shellPath, FenceKind kind, int keys, bool drop)

@@ -134,6 +134,7 @@ public partial class FenceItemsView : UserControl
         Dispatcher.BeginInvoke(() =>
         {
             _visibilityQueued = false;
+            if (!ItemsViewportHost.IsVisible) return; // 围栏隐藏时保留已加载的图标，重新显示时不闪空白。
             var visible = new HashSet<FenceItemTileViewModel>();
             var viewport = new Rect(ItemsViewportHost.RenderSize);
             viewport.Inflate(0, 90); // 提前加载紧邻视口的一行，避免滚动时闪白。
