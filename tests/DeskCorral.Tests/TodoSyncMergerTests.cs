@@ -33,6 +33,7 @@ public sealed class TodoSyncMergerTests
             var result = TodoSyncMerger.Synchronize(State, Checklist, others, new TodoSyncStamp(name, _lastNumber + 1));
             if (result.RecordedLocalChanges) _lastNumber++;
             State = result.List;
+            Assert.Equal(Describe(TodoSyncMerger.ToChecklist(State)), Describe(Checklist.Where(item => item.Text != "")));
         }
 
         public void Join(TodoSyncList shared) =>
@@ -165,6 +166,65 @@ public sealed class TodoSyncMergerTests
         Assert.Equal(deleteCopy ? 1 : 2, office.Checklist.Count);
         Assert.DoesNotContain(office.Checklist, item => item.Text.EndsWith(ConflictSuffix));
         Assert.Equal(Describe(office.Checklist), Describe(home.Checklist));
+        Assert.Equal(Describe(office.Checklist), Describe(laptop.Checklist));
+    }
+
+    [Fact]
+    public void StatusChangesUnseenByDeletion_KeepTheTodoAfterItsConflictWasSplit()
+    {
+        var (office, home, laptop) = ComputersSharingOneTodo();
+        home["T1"].Text = "甲";
+        laptop["T1"].Text = "乙";
+        office.Receive(home.Publish(), laptop.Publish());
+        office["T1"].IsPinned = true;
+        office.Checklist.RemoveAll(item => item.Id != "T1");
+        office.Publish();
+        home.Delete("T1");
+        laptop.Receive(home.Publish());
+        laptop["T1"].Priority = MemoPriority.High;
+
+        var kept = Assert.Single(MergeInEveryOrder(office.State, home.State, laptop.Publish()));
+
+        Assert.True(kept.IsPinned);
+        Assert.Equal(MemoPriority.High, kept.Priority);
+    }
+
+    [Fact]
+    public void ComputersKeptDifferentVersionsOfAConflict_TodoStillExists()
+    {
+        var (office, home, laptop) = ComputersSharingOneTodo();
+        office["T1"].IsPinned = true;
+        ExchangeAll(office, home, laptop);
+        home["T1"].Text = "甲";
+        laptop["T1"].Text = "乙";
+        office.Receive(home.Publish());
+        office["T1"].Text = "丙";
+        var sawHomeAndLaptop = new Computer("s1");
+        sawHomeAndLaptop.Receive(home.State, laptop.Publish());
+        var sawLaptopAndOffice = new Computer("s3");
+        sawLaptopAndOffice.Receive(laptop.State, office.Publish());
+        foreach (var computer in new[] { sawHomeAndLaptop, sawLaptopAndOffice })
+            computer.Checklist.RemoveAll(item => item.Id != "T1");
+
+        var merged = MergeInEveryOrder(
+            office.State, home.State, laptop.State, sawHomeAndLaptop.Publish(), sawLaptopAndOffice.Publish());
+
+        Assert.True(Assert.Single(merged).IsPinned);
+    }
+
+    [Fact]
+    public void OutdatedConflictCopy_IsRemovedInsteadOfSpreadingAsANewTodo()
+    {
+        var (office, home, laptop) = ComputersSharingOneTodo();
+        laptop["T1"].Text = "甲";
+        office["T1"].Text = "乙";
+        laptop.Receive(office.Publish());
+        home["T1"].Text = "乙";
+        laptop.Receive(home.Publish());
+
+        ExchangeAll(office, home, laptop);
+
+        Assert.Equal(2, office.Checklist.Count);
         Assert.Equal(Describe(office.Checklist), Describe(laptop.Checklist));
     }
 
@@ -512,12 +572,14 @@ public sealed class TodoSyncMergerTests
                 if (computer.Checklist.Count > 0)
                 {
                     var todo = computer.Checklist[random.Next(computer.Checklist.Count)];
-                    switch (random.Next(5))
+                    switch (random.Next(7))
                     {
                         case 0: todo.Text = texts[random.Next(3)]; break;
                         case 1: todo.Text = computer.Checklist[random.Next(computer.Checklist.Count)].Text; break;
                         case 2: todo.IsCompleted = !todo.IsCompleted; break;
                         case 3: computer.Checklist.Remove(todo); break;
+                        case 4: todo.IsPinned = !todo.IsPinned; break;
+                        case 5: todo.Priority = (MemoPriority)random.Next(3); break;
                         default: computer.Checklist.Reverse(); break;
                     }
                 }
@@ -527,6 +589,7 @@ public sealed class TodoSyncMergerTests
 
             // 每台最后把第一条改成固定文字，其他电脑都没看过
             var latestTexts = new List<string>();
+            var latestStatusIds = new List<string>();
             foreach (var computer in computers.Where(computer => computer.Checklist.Count > 0))
             {
                 var todo = computer.Checklist[0];
@@ -534,12 +597,16 @@ public sealed class TodoSyncMergerTests
                 computer.Publish();
                 todo.Text = texts[random.Next(3)];
                 latestTexts.Add(todo.Text);
+                var onlyStatusChanged = computer.Checklist[^1];
+                onlyStatusChanged.IsPinned = !onlyStatusChanged.IsPinned;
+                latestStatusIds.Add(onlyStatusChanged.Id);
                 computer.Publish();
             }
 
             var merged = MergeInEveryOrder(computers.Select(computer => computer.State).ToArray());
             var mergedTexts = merged.Select(item => item.Text.Replace(ConflictSuffix, "")).ToList();
             Assert.All(latestTexts, text => Assert.Contains(text, mergedTexts));
+            Assert.All(latestStatusIds, id => Assert.Contains(merged, item => item.Id == id));
 
             for (int round = 0; round < 2; round++) ExchangeAll(computers);
             Assert.All(computers, computer => Assert.Equal(Describe(merged), Describe(computer.Checklist)));

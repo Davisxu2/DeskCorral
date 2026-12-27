@@ -120,8 +120,9 @@ public static class TodoSyncMerger
     {
         var mergedById = ToChecklist(list).ToDictionary(item => item.Id, StringComparer.Ordinal);
         var syncedIds = list.Items.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        // 本机修改都已记录，所以合并结果里没有的条目要么在别处删了，要么是已失效的冲突副本
         bool changed = checklist.RemoveAll(local =>
-            syncedIds.Contains(local.Id) && !mergedById.ContainsKey(local.Id)) > 0;
+            !mergedById.ContainsKey(local.Id) && (syncedIds.Contains(local.Id) || !IsBlank(local))) > 0;
 
         foreach (var local in checklist)
         {
@@ -158,15 +159,23 @@ public static class TodoSyncMerger
         return merged;
     }
 
-    private static TodoSyncItem MergeItem(TodoSyncItem first, TodoSyncItem second) => new()
+    private static TodoSyncItem MergeItem(TodoSyncItem first, TodoSyncItem second)
     {
-        Id = first.Id,
-        Content = MergeField(first.Content, second.Content),
-        IsCompleted = MergeField(first.IsCompleted, second.IsCompleted),
-        IsPinned = MergeField(first.IsPinned, second.IsPinned),
-        Priority = MergeField(first.Priority, second.Priority),
-        DeletedAfterSeeing = MergeSeen(first.DeletedAfterSeeing, second.DeletedAfterSeeing)
-    };
+        var content = MergeField(first.Content, second.Content);
+        return new TodoSyncItem
+        {
+            Id = first.Id,
+            Content = content,
+            ContentSplitIntoCopies = first.ContentSplitIntoCopies
+                .Union(second.ContentSplitIntoCopies)
+                .Where(stamp => content.Writes.Any(write => write.Stamp == stamp))
+                .ToList(),
+            IsCompleted = MergeField(first.IsCompleted, second.IsCompleted),
+            IsPinned = MergeField(first.IsPinned, second.IsPinned),
+            Priority = MergeField(first.Priority, second.Priority),
+            DeletedAfterSeeing = MergeSeen(first.DeletedAfterSeeing, second.DeletedAfterSeeing)
+        };
+    }
 
     /// <summary>对方看过却没有保留的写法，就是对方已经替换掉的旧值；其余写法都留下。</summary>
     private static TodoSyncField<T> MergeField<T>(TodoSyncField<T> first, TodoSyncField<T> second) => new()
@@ -194,26 +203,37 @@ public static class TodoSyncMerger
     }
 
     private static Dictionary<string, long>[] SeenByFields(TodoSyncItem item) =>
-        [item.Content.Seen, item.IsCompleted.Seen, item.IsPinned.Seen, item.Priority.Seen];
+        [item.Content.Seen, .. SeenByStatusFields(item)];
 
-    /// <summary>没有内容写法的情况：几台电脑拆分冲突时各留了不同的写法，合并后内容全在拆出的待办里。</summary>
+    private static Dictionary<string, long>[] SeenByStatusFields(TodoSyncItem item) =>
+        [item.IsCompleted.Seen, item.IsPinned.Seen, item.Priority.Seen];
+
+    /// <summary>删除后没有新修改才算已删除；已拆成独立待办的新内容由副本保留，不会让原待办恢复。</summary>
     private static bool IsDeleted(TodoSyncItem item) =>
-        item.Content.Writes.Count == 0 ||
-        SeenByFields(item).All(seen => seen.All(entry => WasSeenBeforeDeletion(item, entry.Key, entry.Value)));
+        item.DeletedAfterSeeing.Count > 0 &&
+        ContentNotSplit(item).All(write => WasSeenBeforeDeletion(item, write.Stamp.DeviceId, write.Stamp.Number)) &&
+        SeenByStatusFields(item).All(seen => seen.All(entry => WasSeenBeforeDeletion(item, entry.Key, entry.Value)));
 
     private static bool WasSeenBeforeDeletion(TodoSyncItem item, string deviceId, long number) =>
         number <= item.DeletedAfterSeeing.GetValueOrDefault(deviceId);
 
+    private static List<TodoSyncWrite<TodoSyncContent>> ContentNotSplit(TodoSyncItem item) =>
+        item.Content.Writes.Where(write => !item.ContentSplitIntoCopies.Contains(write.Stamp)).ToList();
+
     /// <summary>
-    /// 要显示的内容写法：删除之后又有新内容时，只留新内容，不让已删的文字跟着回来；
-    /// 只是勾选等状态有新修改时，恢复删除前的最新内容。
+    /// 留在原待办里的内容写法，第一条用于显示，其余不同的要拆成独立待办：
+    /// 删除之后又有新内容时只看新内容，不让已删的文字跟着回来；只是勾选等状态有新修改时，恢复删除前的最新内容。
     /// </summary>
-    private static List<TodoSyncWrite<TodoSyncContent>> VisibleContentWrites(TodoSyncItem item)
+    private static List<TodoSyncWrite<TodoSyncContent>> VisibleContent(TodoSyncItem item)
     {
-        var unseen = item.Content.Writes
+        var notSplit = ContentNotSplit(item);
+        // 几台电脑各留了不同的一条，合起来就全部拆出了：仍显示第一条，宁可多一条也不丢
+        if (notSplit.Count == 0) return item.Content.Writes.Take(1).ToList();
+
+        var writtenAfterDeletion = notSplit
             .Where(write => !WasSeenBeforeDeletion(item, write.Stamp.DeviceId, write.Stamp.Number))
             .ToList();
-        return unseen.Count > 0 ? unseen : item.Content.Writes;
+        return writtenAfterDeletion.Count > 0 ? writtenAfterDeletion : notSplit;
     }
 
     /// <summary>
@@ -228,9 +248,15 @@ public static class TodoSyncMerger
             var item = items[i];
             if (IsDeleted(item)) continue;
 
-            var versions = VisibleContentWrites(item).GroupBy(write => write.Value).ToList();
-            items[i] = item with { Content = item.Content with { Writes = [.. versions[0]] } };
-            foreach (var version in versions.Skip(1))
+            var conflicts = VisibleContent(item).GroupBy(write => write.Value).Skip(1).ToList();
+            if (conflicts.Count == 0) continue;
+
+            items[i] = item with
+            {
+                ContentSplitIntoCopies =
+                    [.. item.ContentSplitIntoCopies, .. conflicts.SelectMany(version => version).Select(write => write.Stamp)]
+            };
+            foreach (var version in conflicts)
             {
                 var copy = CreateConflictCopy(item.Id, version);
                 int existing = items.FindIndex(other => other.Id == copy.Id);
@@ -310,10 +336,10 @@ public static class TodoSyncMerger
     private static TodoSyncItem WriteDifferences(TodoSyncItem item, MemoChecklistItem local, TodoSyncStamp stamp)
     {
         // 已删除的待办重新出现在本机时，内容没变也要记一次修改，否则仍会被当成已删除
-        bool isNewOrDeleted = IsDeleted(item);
+        bool isNewOrDeleted = item.Content.Writes.Count == 0 || IsDeleted(item);
         var current = ToChecklistItem(item);
         if (isNewOrDeleted || ContentOf(current) != ContentOf(local))
-            item = item with { Content = Write(item.Content, ContentOf(local), stamp) };
+            item = item with { Content = Write(item.Content, ContentOf(local), stamp), ContentSplitIntoCopies = [] };
         if (current.IsCompleted != local.IsCompleted)
             item = item with { IsCompleted = Write(item.IsCompleted, local.IsCompleted, stamp) };
         if (current.IsPinned != local.IsPinned)
@@ -331,7 +357,7 @@ public static class TodoSyncMerger
 
     private static MemoChecklistItem ToChecklistItem(TodoSyncItem item)
     {
-        var content = item.Content.Writes.FirstOrDefault()?.Value;
+        var content = VisibleContent(item).FirstOrDefault()?.Value;
         return new MemoChecklistItem
         {
             Id = item.Id,
