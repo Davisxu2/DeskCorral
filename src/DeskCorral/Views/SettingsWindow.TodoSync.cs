@@ -23,7 +23,7 @@ public partial class SettingsWindow
         SyncLocal.Items.Clear();
         foreach (var fence in _manager.Settings.Fences.Where(f => f.Kind == FenceKind.Memo && f.MemoMode == MemoMode.Checklist))
         {
-            var row = new ComboBoxItem { Tag = fence, Content = $"本机：{fence.Title} · {(fence.TodoSyncLink == null ? "未加入" : "已加入")}" };
+            var row = new ComboBoxItem { Tag = fence, Content = $"本机：{fence.Title} · {fence.Id[..Math.Min(8, fence.Id.Length)]} · {(fence.TodoSyncLink == null ? "未加入" : "已加入")}" };
             SyncLocal.Items.Add(row);
             if (fence == selected) SyncLocal.SelectedItem = row;
         }
@@ -82,7 +82,7 @@ public partial class SettingsWindow
             return;
         }
         if (_selectedSyncFolder is not { } path || SyncRemote.SelectedItem is not ComboBoxItem { IsEnabled: true } target) return;
-        if (!ConfirmDialog.Confirm($"将「{fence.Title}」加入同步（{target.Content}）？\n{path}\n\n清单初始标题、待办、提醒和已删除的内容都会以明文一直留在网盘，第一版不会自动清理。请勿加入敏感清单。每台电脑会各自提醒。\n\n合并前会在本机配置目录的 Backups 中备份完整配置，含密钥。",
+        if (!ConfirmDialog.Confirm($"将「{fence.Title} · {fence.Id[..Math.Min(8, fence.Id.Length)]}」加入同步（{target.Content}）？\n{path}\n\n清单初始标题、待办、提醒和已删除的内容都会以明文一直留在网盘，第一版不会自动清理。请勿加入敏感清单。每台电脑会各自提醒。\n\n合并前会在本机配置目录的 Backups 中备份完整配置，含密钥。",
             "开启待办同步", owner: this, confirmText: "备份并加入")) return;
         if (_manager.SyncingTodos) { ConfirmDialog.ShowAlert("正在同步，请稍后再试。", "待办同步", owner: this); return; }
         await _manager.SyncTodosAsync(path, fence, target.Tag as string);
@@ -109,10 +109,4 @@ public partial class SettingsWindow
         RefreshTodoSync();
     }
 
-    private bool CanRestoreSettings()
-    {
-        if (!_manager.SyncingTodos) return true;
-        ConfirmDialog.ShowAlert("正在同步，请稍后再恢复。", "待办同步", owner: this);
-        return false;
-    }
 }

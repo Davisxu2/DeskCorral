@@ -1011,6 +1011,7 @@ public sealed partial class FenceManager : IDisposable
 
     public void ReloadAllFromSettings(AppSettings newSettings)
     {
+        _storage.SaveRestoredSettings(Settings, newSettings);
         CancelAutoArrangeAnimation();
         _onboardingWindow?.Close();
         StopDesktopRuleWatcher();
@@ -1043,7 +1044,6 @@ public sealed partial class FenceManager : IDisposable
         Settings.Translation ??= new TranslationSettings();
         Settings.Translation.Normalize();
         InitializeDisplayTopologyOnStartup();
-        _storage.SaveNow(Settings);
         ApplyGlobalSettingsChanged();
         SyncDesktopPetState();
         UpdateTrayMenuState();
@@ -1228,10 +1228,10 @@ public sealed partial class FenceManager : IDisposable
         {
             Interval = TimeSpan.FromSeconds(30)
         };
-        _reminderTimer.Tick += (_, _) =>
+        _reminderTimer.Tick += async (_, _) =>
         {
+            await SyncTodosAsync();
             CheckDueTodoReminders();
-            _ = SyncTodosAsync();
         };
         _reminderTimer.Start();
     }

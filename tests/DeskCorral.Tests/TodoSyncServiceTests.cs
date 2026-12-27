@@ -645,8 +645,10 @@ public sealed class TodoSyncServiceTests : IDisposable
     public void SwitchToPlainAndBack_DoesNotPublishDeletesOrRelink()
     {
         var (office, home) = ComputersSharing("甲");
+        home.Todo("甲").ReminderAt = "2026-12-28T09:00";
         MemoContentConverter.SwitchToPlainText(home.Fence);
         Assert.Null(home.Fence.TodoSyncLink);
+        Assert.Empty(TodoCommandService.CollectDueReminders(home.Settings, new DateTime(2026, 12, 29)));
         home.Fence.MemoMode = MemoMode.Checklist;
         home.Fence.MemoChecklist = MemoContentConverter.TextToChecklist("乙");
         home.SaveConfig();
@@ -654,6 +656,63 @@ public sealed class TodoSyncServiceTests : IDisposable
         SyncAll(home, office);
         Assert.Equal(["甲"], office.Texts);
         Assert.Equal(["乙"], home.Texts);
+    }
+
+    [Fact]
+    public void ReminderAfterSync_UsesRemoteCompletionOrOfflineLocalState()
+    {
+        var (office, home) = ComputersSharing("甲", "乙");
+        office.Todo("甲").ReminderAt = office.Todo("乙").ReminderAt = "2026-12-28T09:00";
+        SyncAll(office, home);
+        office.Todo("甲").IsCompleted = true;
+        office.Sync();
+        home.Sync();
+        Assert.Equal("乙", Assert.Single(TodoCommandService.CollectDueReminders(home.Settings, new DateTime(2026, 12, 29))).Text);
+        Directory.Delete(_cloudFolder, true);
+        Assert.Throws<DirectoryNotFoundException>(() => office.Sync());
+        Assert.Equal("乙", Assert.Single(TodoCommandService.CollectDueReminders(office.Settings, new DateTime(2026, 12, 29))).Text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnrestorableBackup_CancelsJoin(bool oversizedConfig)
+    {
+        using var storage = new StorageService(Path.Combine(_root, "local", "config.json"));
+        var fence = new FenceData { Kind = FenceKind.Memo, MemoMode = MemoMode.Checklist };
+        var settings = new AppSettings { Fences = [fence] };
+        if (oversizedConfig) fence.MemoText = new string('x', BackupArchiveService.MaxConfigJsonBytes);
+        else
+        {
+            string dir = Path.Combine(storage.ConfigDirectory, "memo-assets", fence.Id);
+            Directory.CreateDirectory(dir);
+            for (int i = 0; i < BackupArchiveService.MaxArchiveEntries; i++)
+            {
+                string name = $"{i}.png";
+                File.WriteAllBytes(Path.Combine(dir, name), [1]);
+                fence.MemoAttachments.Add(new MemoAttachment { FileName = name });
+            }
+        }
+        var service = new TodoSyncService(new TodoSyncStore(storage.ConfigDirectory), "office", storage.SaveNow, storage.BackUpBeforeSync);
+        Assert.Throws<IOException>(() => service.JoinList(settings, fence, _cloudFolder, ListId, TodoSyncStore.ReadFolder(_cloudFolder), _ => false));
+        Assert.Null(settings.TodoSyncFolder);
+        Assert.Null(fence.TodoSyncLink);
+        Assert.Empty(Directory.GetFiles(Path.Combine(storage.ConfigDirectory, "Backups")));
+    }
+
+    [Fact]
+    public void FailedRestore_PreservesActiveConfigurationAndAllowsRetry()
+    {
+        using var storage = new StorageService(Path.Combine(_root, "local", "config.json"));
+        var current = new AppSettings { TodoSyncFolder = _cloudFolder, EnableAutoBackup = false };
+        var restored = new AppSettings { TodoSyncFolder = "旧目录" };
+        storage.SaveNow(current);
+        using (File.Open(storage.ConfigPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.True(Record.Exception(() => storage.SaveRestoredSettings(current, restored)) is IOException or UnauthorizedAccessException);
+        Assert.Equal(_cloudFolder, current.TodoSyncFolder);
+        Assert.Equal(_cloudFolder, storage.Load().TodoSyncFolder);
+        storage.SaveRestoredSettings(current, restored);
+        Assert.Null(storage.Load().TodoSyncFolder);
     }
 
     [Fact]

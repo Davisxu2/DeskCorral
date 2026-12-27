@@ -85,7 +85,8 @@ public static class BackupArchiveService
         string destinationPath,
         ReadOnlySpan<byte> configJsonUtf8,
         IReadOnlyList<BackupMemoAssetRef> assetRefs,
-        string sourceConfigDirectory)
+        string sourceConfigDirectory,
+        bool requireRestorable = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
 
@@ -116,9 +117,17 @@ public static class BackupArchiveService
                     entryStream.Write(configJsonUtf8);
                 }
 
-                WriteMemoAssetsToArchive(archive, assetRefs, sourceConfigDirectory);
+                WriteMemoAssetsToArchive(archive, assetRefs, sourceConfigDirectory, requireRestorable);
             }
 
+            if (requireRestorable)
+            {
+                using var archive = ZipFile.OpenRead(tempZipPath);
+                if (ReadSettings(archive) == null || archive.Entries.Count != assetRefs.Count + 1 ||
+                    archive.Entries.Skip(1).Any(entry => entry.Length is <= 0 or > MaxAttachmentBytes) ||
+                    archive.Entries.Skip(1).Sum(entry => entry.Length) > MaxTotalExtractedBytes)
+                    throw new IOException("同步前备份无法完整恢复，请检查配置大小、贴图数量及可读性。尚未加入同步。");
+            }
             File.Move(tempZipPath, destinationPath, overwrite: true);
         }
         catch
@@ -131,7 +140,8 @@ public static class BackupArchiveService
     private static void WriteMemoAssetsToArchive(
         ZipArchive archive,
         IReadOnlyList<BackupMemoAssetRef> assetRefs,
-        string sourceConfigDirectory)
+        string sourceConfigDirectory,
+        bool requireRestorable)
     {
         if (string.IsNullOrWhiteSpace(sourceConfigDirectory) || assetRefs == null || assetRefs.Count == 0)
             return;
@@ -158,7 +168,7 @@ public static class BackupArchiveService
                 using var dstStream = entry.Open();
                 srcStream.CopyTo(dstStream);
             }
-            catch
+            catch when (!requireRestorable)
             {
                 // 单个附件读取失败不中断整体备份导出
             }
@@ -183,23 +193,7 @@ public static class BackupArchiveService
             using var fs = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
 
-            if (archive.Entries.Count == 0 || archive.Entries.Count > MaxArchiveEntries)
-                return null;
-
-            ZipArchiveEntry? configEntry = archive.GetEntry("config.json");
-            if (configEntry == null)
-            {
-                configEntry = archive.Entries.FirstOrDefault(e =>
-                    string.Equals(e.FullName.Replace('\\', '/'), "config.json", StringComparison.OrdinalIgnoreCase));
-            }
-            if (configEntry == null)
-                return null;
-
-            byte[]? configBytes = ReadEntryBounded(configEntry, MaxConfigJsonBytes);
-            if (configBytes == null || configBytes.Length == 0)
-                return null;
-
-            var settings = ConfigFileStore.TryDeserializeUtf8(configBytes);
+            var settings = ReadSettings(archive);
             if (settings == null)
                 return null;
 
@@ -210,6 +204,16 @@ public static class BackupArchiveService
         {
             return null;
         }
+    }
+
+    private static AppSettings? ReadSettings(ZipArchive archive)
+    {
+        if (archive.Entries.Count is 0 or > MaxArchiveEntries) return null;
+        var entry = archive.GetEntry("config.json") ?? archive.Entries.FirstOrDefault(e =>
+            string.Equals(e.FullName.Replace('\\', '/'), "config.json", StringComparison.OrdinalIgnoreCase));
+        if (entry == null) return null;
+        var bytes = ReadEntryBounded(entry, MaxConfigJsonBytes);
+        return bytes is { Length: > 0 } ? ConfigFileStore.TryDeserializeUtf8(bytes) : null;
     }
 
     private static void ExtractMemoAssetsFromArchive(ZipArchive archive, string targetConfigDirectory)

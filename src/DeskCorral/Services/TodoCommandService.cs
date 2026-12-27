@@ -53,7 +53,7 @@ public static class TodoCommandService
         var due = new List<DueReminderNotification>();
         foreach (var fence in settings.Fences)
         {
-            if (fence.Kind != FenceKind.Memo || fence.MemoChecklist == null)
+            if (fence.Kind != FenceKind.Memo || fence.MemoMode != MemoMode.Checklist || fence.MemoChecklist == null)
                 continue;
 
             foreach (var item in fence.MemoChecklist)
