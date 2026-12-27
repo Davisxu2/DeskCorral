@@ -211,29 +211,32 @@ public static class TodoSyncMerger
     /// <summary>删除后没有新修改才算已删除；已拆成独立待办的新内容由副本保留，不会让原待办恢复。</summary>
     private static bool IsDeleted(TodoSyncItem item) =>
         item.DeletedAfterSeeing.Count > 0 &&
-        ContentNotSplit(item).All(write => WasSeenBeforeDeletion(item, write.Stamp.DeviceId, write.Stamp.Number)) &&
+        RemainingContent(item).All(write => WasSeenBeforeDeletion(item, write.Stamp.DeviceId, write.Stamp.Number)) &&
         SeenByStatusFields(item).All(seen => seen.All(entry => WasSeenBeforeDeletion(item, entry.Key, entry.Value)));
 
     private static bool WasSeenBeforeDeletion(TodoSyncItem item, string deviceId, long number) =>
         number <= item.DeletedAfterSeeing.GetValueOrDefault(deviceId);
 
-    private static List<TodoSyncWrite<TodoSyncContent>> ContentNotSplit(TodoSyncItem item) =>
-        item.Content.Writes.Where(write => !item.ContentSplitIntoCopies.Contains(write.Stamp)).ToList();
+    /// <summary>
+    /// 还留在原待办里的内容写法。几台电脑各留了不同的一条时，合起来就全部拆出了，这时仍看全部写法，宁可多一条也不丢。
+    /// </summary>
+    private static List<TodoSyncWrite<TodoSyncContent>> RemainingContent(TodoSyncItem item)
+    {
+        var notSplit = item.Content.Writes.Where(write => !item.ContentSplitIntoCopies.Contains(write.Stamp)).ToList();
+        return notSplit.Count > 0 ? notSplit : item.Content.Writes;
+    }
 
     /// <summary>
-    /// 留在原待办里的内容写法，第一条用于显示，其余不同的要拆成独立待办：
+    /// 要显示的内容写法，第一条留在原待办，其余不同的要拆成独立待办：
     /// 删除之后又有新内容时只看新内容，不让已删的文字跟着回来；只是勾选等状态有新修改时，恢复删除前的最新内容。
     /// </summary>
     private static List<TodoSyncWrite<TodoSyncContent>> VisibleContent(TodoSyncItem item)
     {
-        var notSplit = ContentNotSplit(item);
-        // 几台电脑各留了不同的一条，合起来就全部拆出了：仍显示第一条，宁可多一条也不丢
-        if (notSplit.Count == 0) return item.Content.Writes.Take(1).ToList();
-
-        var writtenAfterDeletion = notSplit
+        var remaining = RemainingContent(item);
+        var writtenAfterDeletion = remaining
             .Where(write => !WasSeenBeforeDeletion(item, write.Stamp.DeviceId, write.Stamp.Number))
             .ToList();
-        return writtenAfterDeletion.Count > 0 ? writtenAfterDeletion : notSplit;
+        return writtenAfterDeletion.Count > 0 ? writtenAfterDeletion : remaining;
     }
 
     /// <summary>
@@ -248,7 +251,9 @@ public static class TodoSyncMerger
             var item = items[i];
             if (IsDeleted(item)) continue;
 
-            var conflicts = VisibleContent(item).GroupBy(write => write.Value).Skip(1).ToList();
+            var conflicts = VisibleContent(item).GroupBy(write => write.Value).Skip(1)
+                .Where(version => version.Any(write => !item.ContentSplitIntoCopies.Contains(write.Stamp)))
+                .ToList();
             if (conflicts.Count == 0) continue;
 
             items[i] = item with

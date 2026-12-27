@@ -212,6 +212,30 @@ public sealed class TodoSyncMergerTests
         Assert.True(Assert.Single(merged).IsPinned);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OutdatedDeletion_DoesNotRemoveATodoWhoseVersionsWereAllSplit(bool deletedEarlier)
+    {
+        var (office, home, laptop) = ComputersSharingOneTodo();
+        if (deletedEarlier)
+        {
+            home.Delete("T1");
+            laptop["T1"].Text = "删除时没看过的修改";
+            ExchangeAll(office, home, laptop);
+        }
+        home["T1"].Text = "甲";
+        laptop["T1"].Text = "乙";
+        office.Receive(home.Publish());
+        office["T1"].Text = "丙";
+        home.Receive(laptop.Publish());
+        home.Checklist.RemoveAll(item => item.Id != "T1");
+        laptop.Receive(office.Publish());
+        laptop.Checklist.RemoveAll(item => item.Id != "T1");
+
+        Assert.Equal("T1", Assert.Single(MergeInEveryOrder(office.State, home.Publish(), laptop.Publish())).Id);
+    }
+
     [Fact]
     public void OutdatedConflictCopy_IsRemovedInsteadOfSpreadingAsANewTodo()
     {
