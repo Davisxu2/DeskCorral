@@ -134,11 +134,15 @@ public sealed class StorageService : IDisposable
     public void ExportTo(string destinationPath, AppSettings settings) =>
         BackupArchiveService.ExportArchive(destinationPath, settings, _store.ConfigDirectory);
 
+    public void BackUpBeforeSync(AppSettings settings) =>
+        ExportTo(Path.Combine(ConfigDirectory, "Backups", $"before-sync-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.ofbackup"), settings);
+
     public AppSettings? ImportFrom(string sourcePath)
     {
         var imported = BackupArchiveService.ImportArchiveOrJson(sourcePath, _store.ConfigDirectory);
         if (imported != null)
         {
+            TodoSyncService.ClearLinks(imported);
             MemoAttachmentService.ClearThumbnailCache();
         }
         return imported;

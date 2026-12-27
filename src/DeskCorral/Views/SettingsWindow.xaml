@@ -1738,6 +1738,22 @@
                             <TextBlock Text="通用与备份" FontSize="{StaticResource FontLargeTitle}" FontWeight="SemiBold" Foreground="{StaticResource AppleTextPrimary}" Margin="2,0,0,4"/>
                             <TextBlock Text="系统启动集成与 JSON 配置文件导出、导入和迁移" FontSize="{StaticResource FontSubheadline}" Foreground="{StaticResource AppleTextSecondary}" Margin="2,0,0,18" TextWrapping="Wrap"/>
 
+                            <TextBlock Text="待办同步" Style="{StaticResource AppleSectionHeaderStyle}"/>
+                            <Border Style="{StaticResource AppleCardStyle}">
+                                <StackPanel Margin="16,12">
+                                    <TextBlock Text="只同步逐个加入的清单。待办和已删除内容都会以明文一直留在网盘，第一版不会自动清理。" Style="{StaticResource AppleRowDescriptionStyle}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="SyncFolderText" Margin="0,8,0,0" Foreground="{StaticResource AppleTextPrimary}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="SyncStatusText" Style="{StaticResource AppleRowDescriptionStyle}" TextWrapping="Wrap"/>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <Button x:Name="SyncBrowse" Style="{StaticResource SecondaryButtonStyle}" Click="OnBrowseSyncFolder"/>
+                                        <Button x:Name="SyncStop" Content="关闭全部同步" Margin="8,0,0,0" Style="{StaticResource SecondaryButtonStyle}" Click="OnStopSync"/>
+                                    </WrapPanel>
+                                    <ComboBox x:Name="SyncLocal" AutomationProperties.Name="本机待办清单" Style="{StaticResource AppleComboBoxStyle}" Margin="0,12,0,6" SelectionChanged="OnSyncSelectionChanged"/>
+                                    <ComboBox x:Name="SyncRemote" AutomationProperties.Name="网盘同步清单" Style="{StaticResource AppleComboBoxStyle}" Margin="0,0,0,8" SelectionChanged="OnSyncSelectionChanged"/>
+                                    <Button x:Name="SyncApply" HorizontalAlignment="Left" Style="{StaticResource SecondaryButtonStyle}" Click="OnApplySync"/>
+                                </StackPanel>
+                            </Border>
+
                             <TextBlock Text="系统集成" Style="{StaticResource AppleSectionHeaderStyle}"/>
                             <Border Style="{StaticResource AppleCardStyle}">
                                 <StackPanel>

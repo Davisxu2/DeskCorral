@@ -481,6 +481,7 @@ public sealed class TodoSyncServiceTests : IDisposable
         string before = TodoSyncStore.Serialize(store.LoadState(home.Settings.TodoSyncRevision)!);
         laptop.Interruption = Interruption.BeforeSavingTodos;
         Assert.Throws<IOException>(() => laptop.Sync());
+        Assert.True(laptop.Fence.TodoSyncLink!.IsJoined);
         laptop.Restart();
         Assert.Equal(before, TodoSyncStore.Serialize(store.LoadState(laptop.Settings.TodoSyncRevision)!));
         laptop.Sync();
@@ -638,6 +639,83 @@ public sealed class TodoSyncServiceTests : IDisposable
         Assert.Equal(["交周报"], home.Texts);
         Assert.Equal([home.Fence.Id], home.Sync());
         Assert.Equal(["交周报", "办公室新增"], home.Texts);
+    }
+
+    [Fact]
+    public void SwitchToPlainAndBack_DoesNotPublishDeletesOrRelink()
+    {
+        var (office, home) = ComputersSharing("甲");
+        MemoContentConverter.SwitchToPlainText(home.Fence);
+        Assert.Null(home.Fence.TodoSyncLink);
+        home.Fence.MemoMode = MemoMode.Checklist;
+        home.Fence.MemoChecklist = MemoContentConverter.TextToChecklist("乙");
+        home.SaveConfig();
+        home.Restart();
+        SyncAll(home, office);
+        Assert.Equal(["甲"], office.Texts);
+        Assert.Equal(["乙"], home.Texts);
+    }
+
+    [Fact]
+    public void Reminders_AreDeliveredOncePerComputerAndResetOnlyForANewTime()
+    {
+        var (office, home) = ComputersSharing("甲");
+        var now = new DateTime(2026, 12, 28, 12, 0, 0);
+        office.Todo("甲").ReminderAt = "2026-12-28T09:00";
+        Assert.Single(TodoCommandService.CollectDueReminders(office.Settings, now));
+        SyncAll(office, home);
+        Assert.Single(TodoCommandService.CollectDueReminders(home.Settings, now));
+        home.Todo("甲").IsPinned = true;
+        SyncAll(home, office);
+        Assert.Empty(TodoCommandService.CollectDueReminders(office.Settings, now));
+        Assert.Empty(TodoCommandService.CollectDueReminders(home.Settings, now));
+        office.Todo("甲").ReminderAt = "2026-12-28T10:00";
+        office.Todo("甲").ReminderNotified = false;
+        SyncAll(office, home);
+        Assert.Single(TodoCommandService.CollectDueReminders(home.Settings, now));
+        office.Todo("甲").ReminderAt = "2026-12-28T11:00";
+        office.Todo("甲").IsCompleted = true;
+        SyncAll(office, home);
+        Assert.Empty(TodoCommandService.CollectDueReminders(home.Settings, now));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void JoinFailsThenRetries_OnlySelectedListIsSharedAndRestoringDisablesSync(bool failBackup)
+    {
+        using var storage = new StorageService(Path.Combine(_root, "local", "config.json"));
+        var fence = new FenceData { Kind = FenceKind.Memo, MemoMode = MemoMode.Checklist,
+            MemoChecklist = [new MemoChecklistItem { Text = "工作" }] };
+        var personal = new FenceData { Kind = FenceKind.Memo, MemoMode = MemoMode.Checklist,
+            MemoChecklist = [new MemoChecklistItem { Text = "私人" }] };
+        var settings = new AppSettings { Fences = [fence, personal] };
+        bool fail = true;
+        var service = new TodoSyncService(new TodoSyncStore(storage.ConfigDirectory), "office",
+            s => { if (fail && !failBackup) throw new IOException(); storage.SaveNow(s); },
+            s => { if (fail && failBackup) throw new IOException(); storage.BackUpBeforeSync(s); });
+        var folder = TodoSyncStore.ReadFolder(_cloudFolder);
+        void Join() => service.JoinList(settings, fence, _cloudFolder, ListId, folder, _ => false);
+        Assert.Throws<IOException>(Join);
+        Assert.Null(settings.TodoSyncFolder);
+        Assert.Null(fence.TodoSyncLink);
+        Assert.Empty(Directory.GetFiles(_cloudFolder));
+        fail = false;
+        Join();
+        service.UploadIfChanged(_cloudFolder, folder);
+        var list = Assert.Single(Assert.Single(TodoSyncStore.ReadFolder(_cloudFolder).Files).Document.Lists);
+        Assert.Equal("工作", Assert.Single(TodoSyncMerger.ToChecklist(list)).Text);
+        Assert.Null(personal.TodoSyncLink);
+        Assert.True(fence.TodoSyncLink!.IsJoined);
+        string backup = Directory.GetFiles(Path.Combine(storage.ConfigDirectory, "Backups"), "before-sync-*.ofbackup").First();
+        foreach (string source in new[] { backup, storage.ConfigPath })
+        {
+            var restored = storage.ImportFrom(source)!;
+            Assert.Null(restored.TodoSyncFolder);
+            Assert.Null(restored.TodoSyncRevision);
+            Assert.All(restored.Fences, item => Assert.Null(item.TodoSyncLink));
+            Assert.Equal("工作", Assert.Single(restored.Fences[0].MemoChecklist).Text);
+        }
     }
 
     [Fact]

@@ -959,6 +959,7 @@ public partial class SettingsWindow : Window
 
     private void RefreshFencesUi()
     {
+        RefreshTodoSync();
         var rows = _manager.Settings.Fences.Select((f, index) => new FenceDisplayRow
         {
             FenceId = f.Id,
@@ -1363,6 +1364,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        if (!CanRestoreSettings()) return;
         var imported = _manager.Storage.ImportFrom(path);
         if (imported == null)
         {
@@ -1371,8 +1373,9 @@ public partial class SettingsWindow : Window
         }
 
         _manager.ReloadAllFromSettings(imported);
+        ResetSyncSelection();
         LoadAllState();
-        ConfirmDialog.ShowAlert("已成功从自动备份恢复布局与贴图。", "DeskCorral", owner: this);
+        ConfirmDialog.ShowAlert("已恢复布局与贴图，待办同步已关闭。", "DeskCorral", owner: this);
     }
 
     private void OnOpenAutoBackupDirClick(object sender, RoutedEventArgs e)
@@ -1414,6 +1417,7 @@ public partial class SettingsWindow : Window
         };
         if (dialog.ShowDialog() == true)
         {
+            if (!CanRestoreSettings()) return;
             var imported = _manager.Storage.ImportFrom(dialog.FileName);
             if (imported == null)
             {
@@ -1421,8 +1425,9 @@ public partial class SettingsWindow : Window
                 return;
             }
             _manager.ReloadAllFromSettings(imported);
+            ResetSyncSelection();
             LoadAllState();
-            ConfirmDialog.ShowAlert("备份已成功导入并应用。", "DeskCorral", owner: this);
+            ConfirmDialog.ShowAlert("备份已导入，待办同步已关闭。", "DeskCorral", owner: this);
         }
     }
 

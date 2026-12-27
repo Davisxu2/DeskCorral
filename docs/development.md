@@ -64,6 +64,16 @@ GitHub Actions 会运行测试、构建四个版本，并在全新的 Windows �
 - 保存：仅内容变化调用 `FenceManager.SaveContent()`；创建、移动、缩放或折叠围栏时调用 `SaveLayout()`，并保留显示拓扑切换保护。`StorageService` 在后台写盘失败后分别等待 300、600、1200 ms 重试。
 - 窗口分工：`FenceWindow.*.cs` 按备忘录、时钟、图标、导航和拖放等职责拆分；显示布局见 `FenceManager.Display.cs` / `FenceManager.Arrangement.cs`，桌宠动画与交互见 `DesktopPetWindow.Animation.cs` / `DesktopPetWindow.Interaction.cs`。
 
+## 待办同步
+
+`FenceManager.TodoSync` 在启动和约 30 秒的提醒计时器上串行执行。后台读取专用目录中的 `*todos-*.json`（含网盘冲突副本），回到界面线程后以当时的清单合并，输入后 10 秒内跳过该清单。主程序独占同步流程，CLI/MCP 沿用配置锁。每台电脑只原子替换 `todos-<设备编号>.json`。SHA-256 用于发现内容损坏，不提供加密或身份验证；只选可信目录。电脑名、初始清单标题、待办和已删除内容以明文保留，第一版不自动清理。
+
+`TodoSyncMerger` 按字段记录设备计数和已见写法，文字、截止日、提醒为一组；并发状态取未完成、置顶、更高优先级。删除记录保留原字段，遇到未见的修改时恢复。首次加入按内容和完成状态配对，追加新条目；后续按编号比较。`ReminderNotified` 只在本机记录。退出或删除备忘录不会生成逐条删除。
+
+`TodoSyncService` 首次合并前导出配置目录 `Backups/before-sync-*.ofbackup`，备份含本机密钥，不能上传。`todo-sync-state.json` 预写新旧版本，原子保存含新 revision 的配置后清理旧版本，最后才后台上传。中断后按配置 revision 配对。记录丢失、电脑改名或发现计数回滚时换设备编号重新加入；自己的文件暂不可读时暂停，避免覆盖更新记录。导入及恢复清除关联。v1.0.0、v1.1.0 不认识同步设置，旧版重存后重新加入。
+
+自动测试：`dotnet test DeskCorral.slnx -c Release --filter FullyQualifiedName~TodoSync`，仅使用临时目录和虚构待办。真实网盘另验：OneDrive 和坚果云分别在两台电脑上用独立测试目录，断网并发修改再联网各 20 轮，检查两边结果、冲突副本、仅在线文件与重新下载；丢失和无法解释的重复均应为零。
+
 ## 提交代码前请注意
 
 - **不能动用户的文件**：移除条目或删除围栏时，不能删除、移动或改名原文件。

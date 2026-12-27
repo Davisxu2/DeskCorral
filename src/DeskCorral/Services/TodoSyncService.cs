@@ -24,10 +24,39 @@ public sealed class TodoSyncService(
     public void TurnOff(AppSettings settings)
     {
         _document = null;
+        ClearLinks(settings);
+    }
+
+    public static void ClearLinks(AppSettings settings)
+    {
         settings.TodoSyncFolder = null;
         settings.TodoSyncRevision = null;
         foreach (var fence in settings.Fences)
             fence.TodoSyncLink = null;
+    }
+
+    public IReadOnlyList<string> JoinList(AppSettings settings, FenceData fence, string path, string listId,
+        TodoSyncFolderContent folder, Func<FenceData, bool> isBeingEdited)
+    {
+        if (!settings.Fences.Contains(fence) || fence.Kind != FenceKind.Memo || fence.MemoMode != MemoMode.Checklist ||
+            fence.TodoSyncLink != null || settings.Fences.Any(other => other.TodoSyncLink?.ListId == listId))
+            throw new TodoSyncException("清单已变化或已关联，请重新选择。");
+        if (isBeingEdited(fence)) throw new TodoSyncException("请停止输入 10 秒后再加入。");
+        if (folder.UnreadableFiles.Count > 0) throw new TodoSyncException("部分文件暂时读不到，请下载完整后再加入。");
+        string? previousPath = settings.TodoSyncFolder;
+        if (previousPath != null && previousPath != path) throw new TodoSyncException("请先关闭旧文件夹的同步。");
+        settings.TodoSyncFolder = path;
+        fence.TodoSyncLink = new TodoSyncLink { ListId = listId };
+        try
+        {
+            return MergeFolder(settings, folder, isBeingEdited);
+        }
+        catch
+        {
+            fence.TodoSyncLink = null;
+            settings.TodoSyncFolder = previousPath;
+            throw;
+        }
     }
 
     /// <summary>
@@ -84,7 +113,7 @@ public sealed class TodoSyncService(
                 result = TodoSyncMerger.Join(others.Aggregate(shared, TodoSyncMerger.Merge), checklist, stamp);
                 if (index >= 0) lists[index] = result.List;
                 else lists.Add(result.List);
-                newlyJoined.Add(link);
+                if (!link.IsJoined) newlyJoined.Add(link);
             }
 
             recordedLocalChanges |= result.RecordedLocalChanges;

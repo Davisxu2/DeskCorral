@@ -1393,6 +1393,7 @@ public partial class FenceWindow : Window
             _memoView.EditorFocusChanged += OnMemoEditorFocusChanged;
             _memoView.ChecklistItemToggled += OnChecklistItemToggled;
             _memoView.ChecklistItemTextChanged += OnChecklistItemTextChanged;
+            _memoView.NewTodoInputBox.TextChanged += OnNewTodoInputChanged;
             _memoView.ChecklistItemKeyDown += OnChecklistItemKeyDown;
             _memoView.DeleteChecklistItemClick += OnDeleteChecklistItemClick;
             _memoView.TogglePinChecklistItemClick += OnTogglePinChecklistItemClick;
