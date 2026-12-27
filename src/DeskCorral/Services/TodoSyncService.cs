@@ -42,7 +42,10 @@ public sealed class TodoSyncService(
         if (folder.HasNewerFormat)
             throw new TodoSyncException("其他电脑使用了更新的版本，同步已暂停，请升级 DeskCorral。");
 
-        var document = LoadDocument(settings, folder);
+        _document ??= store.LoadState(settings.TodoSyncRevision);
+        if (_document != null && folder.UnreadableFiles.Contains(TodoSyncStore.FileNameFor(_document.DeviceId), StringComparer.OrdinalIgnoreCase))
+            throw new TodoSyncException("本机的网盘文件暂时读不到，已暂停同步，将自动重试。");
+        var document = LoadDocument(folder);
         var lists = document.Lists.ToList();
         var stamp = new TodoSyncStamp(document.DeviceId, document.LastStampNumber + 1);
         bool recordedLocalChanges = false;
@@ -96,16 +99,14 @@ public sealed class TodoSyncService(
             LastStampNumber = recordedLocalChanges ? stamp.Number : document.LastStampNumber
         };
         if (updatedChecklists.Count > 0 || newlyJoined.Count > 0 || TodoSyncStore.Serialize(updated) != TodoSyncStore.Serialize(document))
-            Save(settings, document, updated, updatedChecklists, newlyJoined);
-        else
-            _document = document;
+            Save(settings, updated, updatedChecklists, newlyJoined);
         return updatedChecklists.Select(entry => entry.Fence.Id).ToList();
     }
 
     /// <summary>本机记录和文件夹里自己的文件不同时才写入，避免电脑之间来回触发。</summary>
     public void UploadIfChanged(string folderPath, TodoSyncFolderContent folder)
     {
-        if (_document is not { Lists.Count: > 0 } document) return;
+        if (_document is not { Lists.Count: > 0 } document || document.DeviceName != deviceName || IsOutdated(document, folder)) return;
         var ownFile = folder.Files.FirstOrDefault(file => file.FileName == TodoSyncStore.FileNameFor(document.DeviceId));
         if (ownFile?.DocumentJson != TodoSyncStore.Serialize(document))
             TodoSyncStore.WriteOwnFile(folderPath, document);
@@ -117,16 +118,15 @@ public sealed class TodoSyncService(
     /// </summary>
     private void Save(
         AppSettings settings,
-        TodoSyncDocument previous,
         TodoSyncDocument updated,
         List<(FenceData Fence, List<MemoChecklistItem> Checklist)> updatedChecklists,
         List<TodoSyncLink> newlyJoined)
     {
         string? previousRevision = settings.TodoSyncRevision;
         var updatedVersion = new TodoSyncStateVersion(Guid.NewGuid().ToString("N"), updated);
-        store.SaveState(previousRevision == null
+        store.SaveState(previousRevision == null || _document == null
             ? [updatedVersion]
-            : [new TodoSyncStateVersion(previousRevision, previous), updatedVersion]);
+            : [new TodoSyncStateVersion(previousRevision, _document), updatedVersion]);
 
         var previousChecklists = updatedChecklists.Select(entry => (entry.Fence, entry.Fence.MemoChecklist)).ToList();
         ReplaceChecklists(updatedChecklists);
@@ -166,11 +166,10 @@ public sealed class TodoSyncService(
     /// 取得本机同步记录。记录丢失、从别的电脑复制过来或比网盘里的旧时，换新的电脑编号并重新首次合并，
     /// 否则新修改会沿用旧编号，被其他电脑当成已经看过而忽略。
     /// </summary>
-    private TodoSyncDocument LoadDocument(AppSettings settings, TodoSyncFolderContent folder)
+    private TodoSyncDocument LoadDocument(TodoSyncFolderContent folder)
     {
-        var document = _document ?? store.LoadState(settings.TodoSyncRevision);
-        if (document != null && document.DeviceName == deviceName && !IsOutdated(document, folder))
-            return document;
+        if (_document != null && _document.DeviceName == deviceName && !IsOutdated(_document, folder))
+            return _document;
         return new TodoSyncDocument { DeviceId = Guid.NewGuid().ToString("N"), DeviceName = deviceName };
     }
 
@@ -182,7 +181,10 @@ public sealed class TodoSyncService(
     private static IEnumerable<FenceData> LinkedFences(AppSettings settings) =>
         settings.Fences
             .Where(fence => fence is { Kind: FenceKind.Memo, MemoMode: MemoMode.Checklist, TodoSyncLink: not null })
-            .DistinctBy(fence => fence.TodoSyncLink!.ListId);
+            // 重复关联时暂停该组，避免两个便签轮流把对方独有的待办当成删除。
+            .GroupBy(fence => fence.TodoSyncLink!.ListId)
+            .Where(group => group.Count() == 1)
+            .Select(group => group.Single());
 
     /// <summary>在副本上合并，保存失败时本机待办保持原样。重复的 ID（只可能来自手工改过的配置）换成新的，避免互相覆盖。</summary>
     private static List<MemoChecklistItem> CopyWithUniqueIds(List<MemoChecklistItem> checklist)

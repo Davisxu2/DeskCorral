@@ -190,8 +190,10 @@ public sealed class TodoSyncServiceTests : IDisposable
         home.Sync();
         Assert.Equal(21, home.Texts.Length);
 
-        // 办公室下次同步会用完整内容补回自己的文件
+        // 自己的文件无法读取时不能覆盖，待网盘下载完成再重试。
+        Assert.Throws<TodoSyncException>(() => office.Sync());
         lockedFile?.Dispose();
+        File.WriteAllBytes(officeFile, complete);
         SyncAll(office, home);
         Assert.Empty(TodoSyncStore.ReadFolder(_cloudFolder).UnreadableFiles);
         Assert.Equal(21, office.Texts.Length);
@@ -444,6 +446,64 @@ public sealed class TodoSyncServiceTests : IDisposable
         Assert.Contains("第三版", office.Texts.Select(text => text.Replace(TodoSyncMerger.ConflictSuffix, "")));
         Assert.Contains("还原后新增", office.Texts);
         Assert.Equal(Sorted(office.Texts), Sorted(home.Texts));
+    }
+
+    [Fact]
+    public void RolledBackState_WaitsForUnreadableOwnFileBeforeRejoining()
+    {
+        var (office, home) = ComputersSharing("甲");
+        byte[] previous = File.ReadAllBytes(home.StatePath);
+        string config = Path.Combine(Path.GetDirectoryName(home.StatePath)!, "config.json");
+        byte[] previousConfig = File.ReadAllBytes(config);
+        home.Todo("甲").Text = "乙";
+        home.Sync();
+        File.WriteAllBytes(home.StatePath, previous);
+        File.WriteAllBytes(config, previousConfig);
+        home.Restart();
+        home.Todo("甲").Text = "丙";
+        string path = CloudFileOf("home");
+        byte[] current = File.ReadAllBytes(path);
+        File.WriteAllBytes(path, []);
+        Assert.Throws<TodoSyncException>(() => home.Sync());
+        Assert.Empty(File.ReadAllBytes(path));
+        Assert.Equal(previous, File.ReadAllBytes(home.StatePath));
+        File.WriteAllBytes(path, current);
+        SyncAll(home, office);
+        Assert.Equal(Sorted(["乙", "丙"]), Sorted(office.Texts.Select(text => text.Replace(TodoSyncMerger.ConflictSuffix, ""))));
+    }
+
+    [Fact]
+    public void DeviceChange_SaveFailurePreservesOriginalRevisionAcrossRestart()
+    {
+        var (_, home) = ComputersSharing("甲");
+        var laptop = CreateComputer("laptop", copiedFrom: "home");
+        var store = new TodoSyncStore(Path.GetDirectoryName(laptop.StatePath)!);
+        string before = TodoSyncStore.Serialize(store.LoadState(home.Settings.TodoSyncRevision)!);
+        laptop.Interruption = Interruption.BeforeSavingTodos;
+        Assert.Throws<IOException>(() => laptop.Sync());
+        laptop.Restart();
+        Assert.Equal(before, TodoSyncStore.Serialize(store.LoadState(laptop.Settings.TodoSyncRevision)!));
+        laptop.Sync();
+        Assert.Equal(["甲"], laptop.Texts);
+    }
+
+    [Fact]
+    public void DuplicateLinkInsertedBeforeOriginal_CannotPublishDeletesOnTakeover()
+    {
+        var (office, home) = ComputersSharing("甲");
+        home.Settings.Fences.Insert(0, new FenceData
+        {
+            Kind = FenceKind.Memo, MemoMode = MemoMode.Checklist,
+            MemoChecklist = [new MemoChecklistItem { Text = "乙" }],
+            TodoSyncLink = new TodoSyncLink { ListId = ListId }
+        });
+        home.Sync();
+        Assert.False(home.Fence.TodoSyncLink!.IsJoined);
+        office.Add("丙");
+        office.Sync();
+        home.Settings.Fences.RemoveAt(0);
+        SyncAll(home, office);
+        Assert.Equal(["甲", "丙"], office.Texts);
     }
 
     [Fact]
