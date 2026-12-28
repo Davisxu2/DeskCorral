@@ -295,14 +295,17 @@ public partial class FenceWindow
         }
         else
         {
-            Data.MemoText = MemoContentConverter.ChecklistToText(Data.MemoChecklist);
-            Data.MemoMode = MemoMode.PlainText;
+            if (Data.TodoSyncLink != null && !ConfirmDialog.Confirm(
+                "切换后本机将退出这份同步，其他电脑保留待办。转回清单时截止日、提醒、优先级和置顶会丢失。",
+                "切换为纯文本便签", owner: this, confirmText: "退出并切换")) return;
+            MemoContentConverter.SwitchToPlainText(Data);
         }
 
         TouchMemoUpdated();
         RefreshMemoModeUi();
         PlayBadgeTwinkle();
         _manager.SaveContent();
+        _manager.RefreshTodoSyncSettings();
     }
 
     private void ToggleMemoSearchBar(bool? forceVisible = null)
@@ -568,9 +571,16 @@ public partial class FenceWindow
         _manager.SaveContent();
     }
 
+    private long _lastChecklistInput = -10000;
+    public bool IsEditingChecklist => _isContextMenuOpen || OwnedWindows.Count > 0 ||
+        Environment.TickCount64 - _lastChecklistInput < 10000;
+
+    private void OnNewTodoInputChanged(object sender, TextChangedEventArgs e) => _lastChecklistInput = Environment.TickCount64;
+
     private void OnChecklistItemTextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressMemoSync || Data.Kind != FenceKind.Memo) return;
+        _lastChecklistInput = Environment.TickCount64;
         TouchMemoUpdated();
         _manager.SaveContent();
     }

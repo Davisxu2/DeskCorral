@@ -959,6 +959,7 @@ public partial class SettingsWindow : Window
 
     private void RefreshFencesUi()
     {
+        RefreshTodoSync();
         var rows = _manager.Settings.Fences.Select((f, index) => new FenceDisplayRow
         {
             FenceId = f.Id,
@@ -1363,6 +1364,16 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        RestoreSettings(path);
+    }
+
+    private void RestoreSettings(string path)
+    {
+        if (_manager.SyncingTodos)
+        {
+            ConfirmDialog.ShowAlert("正在同步，请稍后再恢复。", "待办同步", owner: this);
+            return;
+        }
         var imported = _manager.Storage.ImportFrom(path);
         if (imported == null)
         {
@@ -1370,9 +1381,15 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        _manager.ReloadAllFromSettings(imported);
+        try { _manager.ReloadAllFromSettings(imported); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ConfirmDialog.ShowAlert(ex.Message, "恢复失败", owner: this, isError: true);
+            return;
+        }
+        ResetSyncSelection();
         LoadAllState();
-        ConfirmDialog.ShowAlert("已成功从自动备份恢复布局与贴图。", "DeskCorral", owner: this);
+        ConfirmDialog.ShowAlert("已恢复布局与贴图，待办同步已关闭。", "DeskCorral", owner: this);
     }
 
     private void OnOpenAutoBackupDirClick(object sender, RoutedEventArgs e)
@@ -1412,18 +1429,7 @@ public partial class SettingsWindow : Window
             Title = "导入 DeskCorral 备份包或配置文件",
             Filter = "DeskCorral 备份文件 (*.ofbackup;*.json;*.zip)|*.ofbackup;*.json;*.zip|所有文件 (*.*)|*.*"
         };
-        if (dialog.ShowDialog() == true)
-        {
-            var imported = _manager.Storage.ImportFrom(dialog.FileName);
-            if (imported == null)
-            {
-                ConfirmDialog.ShowAlert("备份文件格式无效，无法导入。", "错误", owner: this, isError: true);
-                return;
-            }
-            _manager.ReloadAllFromSettings(imported);
-            LoadAllState();
-            ConfirmDialog.ShowAlert("备份已成功导入并应用。", "DeskCorral", owner: this);
-        }
+        if (dialog.ShowDialog() == true) RestoreSettings(dialog.FileName);
     }
 
     private void OnOpenConfigDirClick(object sender, RoutedEventArgs e)

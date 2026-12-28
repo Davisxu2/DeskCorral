@@ -32,6 +32,38 @@ public sealed class ConfigForwardCompatTests : IDisposable
     """;
 
     [Fact]
+    public void UpgradeFromBeforeTodoSync_PreservesSettingsAndKeepsChecklistLocal()
+    {
+        string cfg = Path.Combine(_tempDir, "config.json");
+        File.WriteAllText(cfg, """
+        {
+          "schemaVersion": 1,
+          "peekHotkey": "Ctrl+Alt+P",
+          "fences": [{
+            "id": "work", "kind": "Memo", "title": "工作", "left": 240, "memoMode": "Checklist",
+            "memoChecklist": [{ "id": "T1", "text": "交周报", "isPinned": true }]
+          }]
+        }
+        """);
+
+        var store = new ConfigFileStore(cfg);
+        store.SaveNow(store.Load());
+        var settings = store.Load();
+
+        Assert.Equal("Ctrl+Alt+P", settings.PeekHotkey);
+        Assert.Null(settings.TodoSyncFolder);
+        Assert.Null(settings.TodoSyncRevision);
+        var fence = Assert.Single(settings.Fences);
+        Assert.Equal(240, fence.Left);
+        Assert.Equal(MemoMode.Checklist, fence.MemoMode);
+        Assert.Null(fence.TodoSyncLink);
+        var todo = Assert.Single(fence.MemoChecklist);
+        Assert.Equal("T1", todo.Id);
+        Assert.Equal("交周报", todo.Text);
+        Assert.True(todo.IsPinned);
+    }
+
+    [Fact]
     public void Load_UnknownFenceKind_KeepsLayoutAndRemembersOriginalKind()
     {
         string cfg = Path.Combine(_tempDir, "config.json");

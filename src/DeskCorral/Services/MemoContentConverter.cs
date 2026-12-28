@@ -7,6 +7,13 @@ namespace DeskCorral.Services;
 /// </summary>
 public static class MemoContentConverter
 {
+    public static void SwitchToPlainText(FenceData fence)
+    {
+        fence.TodoSyncLink = null;
+        fence.MemoText = ChecklistToText(fence.MemoChecklist);
+        fence.MemoMode = MemoMode.PlainText;
+    }
+
     private static readonly string[] CompletedPrefixes =
     [
         "- [x] ", "- [X] ", "[x] ", "[X] ", "- [x]", "- [X]", "[x]", "[X]", "☑ ", "☑", "✓ ", "✔ "

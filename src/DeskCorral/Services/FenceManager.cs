@@ -83,6 +83,8 @@ public sealed partial class FenceManager : IDisposable
     public FenceManager(StorageService? storage = null)
     {
         _storage = storage ?? new StorageService();
+        _todoSync = new TodoSyncService(new TodoSyncStore(_storage.ConfigDirectory), Environment.MachineName,
+            _storage.SaveNow, _storage.BackUpBeforeSync);
         _hookService = new DesktopHookService();
         _hotkeyService = new GlobalHotkeyService();
         _keyboardInputService = new GlobalKeyboardInputService();
@@ -149,6 +151,7 @@ public sealed partial class FenceManager : IDisposable
 
         SubscribeDisplayEvents();
         StartReminderTimer();
+        _ = SyncTodosAsync();
         SyncDesktopPetState();
         SyncNativeDesktopIconsVisibility();
         UpdateDesktopRuleWatcher();
@@ -1008,6 +1011,7 @@ public sealed partial class FenceManager : IDisposable
 
     public void ReloadAllFromSettings(AppSettings newSettings)
     {
+        _storage.SaveRestoredSettings(Settings, newSettings);
         CancelAutoArrangeAnimation();
         _onboardingWindow?.Close();
         StopDesktopRuleWatcher();
@@ -1033,12 +1037,13 @@ public sealed partial class FenceManager : IDisposable
         }
 
         Settings = newSettings;
+        _todoSync.TurnOff(Settings);
+        ResetTodoSyncStatus();
         Settings.Pet ??= new PetSettings();
         Settings.Pet.Normalize();
         Settings.Translation ??= new TranslationSettings();
         Settings.Translation.Normalize();
         InitializeDisplayTopologyOnStartup();
-        _storage.SaveNow(Settings);
         ApplyGlobalSettingsChanged();
         SyncDesktopPetState();
         UpdateTrayMenuState();
@@ -1223,7 +1228,11 @@ public sealed partial class FenceManager : IDisposable
         {
             Interval = TimeSpan.FromSeconds(30)
         };
-        _reminderTimer.Tick += (_, _) => CheckDueTodoReminders();
+        _reminderTimer.Tick += async (_, _) =>
+        {
+            await SyncTodosAsync();
+            CheckDueTodoReminders();
+        };
         _reminderTimer.Start();
     }
 

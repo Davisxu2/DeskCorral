@@ -94,6 +94,12 @@ public partial class FenceWindow
                 };
                 switchModeItem.Click += (_, _) => ToggleMemoMode();
                 menu.Items.Add(switchModeItem);
+                if (Data.MemoMode == MemoMode.Checklist)
+                {
+                    var sync = new MenuItem { Header = "待办同步设置…" };
+                    sync.Click += (_, _) => _manager.OpenTodoSyncSettings(Data);
+                    menu.Items.Add(sync);
+                }
 
                 var memoSearchItem = new MenuItem { Header = "备忘录内搜索 (Ctrl+F)" };
                 memoSearchItem.Click += (_, _) => ToggleMemoSearchBar(true);
